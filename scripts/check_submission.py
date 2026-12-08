@@ -122,6 +122,8 @@ def check(path, reg, all_subs):
     if existing:
         if existing.get("installType") == "root":
             problems.append("mod loaders can't be replaced through submissions")
+        if existing.get("claudeMcp"):
+            problems.append("this package changes Claude Code's settings; only the catalog owner can update it")
         if (existing.get("author") or "").lower() != str(sub.get("author", "")).lower():
             problems.append(f"\"{sid}\" already exists by {existing.get('author')}; pick another id (only its author can update it)")
         elif existing.get("version") == sub.get("version"):

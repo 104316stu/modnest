@@ -188,29 +188,39 @@ pub fn get_server(text: &str, name: &str) -> Option<Value> {
 /// Reads the file, sets the entry, keeps a one-time backup (`.claude.json.modnest-backup`), writes through a
 /// temporary file and checks the result. A missing file is created with just this entry.
 pub fn write_server(path: &Path, name: &str, value: &Value) -> Result<()> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}\n".to_string(),
-        Err(e) => return Err(e).with_context(|| format!("Could not read {}", path.display())),
+    let read = || match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("Could not read {}", path.display())),
     };
-    let new = set_server(&text, name, value)?;
-    if new == text {
-        return Ok(());
-    }
-    if path.exists() {
-        let backup = PathBuf::from(format!("{}.modnest-backup", path.display()));
-        if !backup.exists() {
-            std::fs::copy(path, &backup).context("Could not back up the Claude config")?;
+    // Claude Code saves this file often. If it saved while we were editing, start again from its version
+    // so its change isn't lost.
+    for _ in 0..5 {
+        let before = read()?;
+        let text = before.clone().unwrap_or_else(|| "{}\n".to_string());
+        let new = set_server(&text, name, value)?;
+        if new == text {
+            return Ok(());
+        }
+        if before.is_some() {
+            let backup = PathBuf::from(format!("{}.modnest-backup", path.display()));
+            if !backup.exists() {
+                std::fs::copy(path, &backup).context("Could not back up the Claude config")?;
+            }
+        }
+        let tmp = PathBuf::from(format!("{}.modnest-tmp", path.display()));
+        std::fs::write(&tmp, &new).context("Could not write the Claude config")?;
+        if read()? != before {
+            let _ = std::fs::remove_file(&tmp);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            continue;
+        }
+        std::fs::rename(&tmp, path).context("Could not replace the Claude config")?;
+        if read_server(path, name).as_ref() == Some(value) {
+            return Ok(());
         }
     }
-    let tmp = PathBuf::from(format!("{}.modnest-tmp", path.display()));
-    std::fs::write(&tmp, &new).context("Could not write the Claude config")?;
-    std::fs::rename(&tmp, path).context("Could not replace the Claude config")?;
-    let check = std::fs::read_to_string(path)?;
-    if get_server(&check, name).as_ref() != Some(value) {
-        bail!("The Claude config didn't keep the change (is Claude Code rewriting it right now?). Try again.");
-    }
-    Ok(())
+    bail!("Claude Code kept changing its settings file, so ModNest couldn't update it. Try again in a moment.")
 }
 
 pub fn read_server(path: &Path, name: &str) -> Option<Value> {

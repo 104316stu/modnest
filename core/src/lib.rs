@@ -923,12 +923,14 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
         .map_err(err)?
         .map_err(|e| format!("{}: {e}", p.title))?;
 
+        // Checksums are taken while the files still have their real names (before a switched-off mod
+        // gets them renamed again).
+        let hashes = if mcp { installer::hash_files(&root, &files) } else { Default::default() };
         let was_disabled = old.as_ref().map(|o| !o.enabled).unwrap_or(false);
         if was_disabled {
             installer::set_enabled(&root, &files, false).map_err(err)?;
         }
         let auto = if explicit.contains(&p.key) { false } else { old.as_ref().map(|o| o.auto).unwrap_or(true) };
-        let hashes = if mcp { installer::hash_files(&root, &files) } else { Default::default() };
         let mut s = st.store.lock().unwrap();
         s.game(&g.id).installed.insert(
             p.key.clone(),
