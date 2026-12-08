@@ -124,7 +124,10 @@ pub fn rail(me: &ModNest, cx: &mut Context<ModNest>) -> impl IntoElement {
                             .id(SharedString::from(format!("rail-in-{id}")))
                             .size_full()
                             .child(if art.is_empty() {
-                                letter_icon(&s(g, "name"), t::RAIL_BTN, if active { 9. } else { 12. }, 18.).into_any_element()
+                                match so(g, "icon") {
+                                    Some(icon) => picture(&icon).size(px(t::RAIL_BTN)).rounded(px(if active { 9. } else { 12. })).into_any_element(),
+                                    None => placeholder("cover").size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                                }
                             } else {
                                 fitted(&art, t::RAIL_BTN, t::RAIL_BTN, if so(g, "capsule").is_some() { 2. / 3. } else { 460. / 215. }, 0.15).child(corners(if active { 9. } else { 12. }, t::RAIL_BTN, t::rail())).into_any_element()
                             })
@@ -320,7 +323,11 @@ fn cover_card(me: &ModNest, i: usize, w: f32, cx: &mut Context<ModNest>) -> impl
         })
         // fallback name (visible if there's no art)
         .child(div().absolute().inset_0().flex().items_center().justify_center().p(px(12.)).text_center().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s(g, "name")))
-        .child(picture(&art).absolute().inset_0().size_full().rounded(px(t::RADIUS)).object_fit(ObjectFit::Cover).when(!installed, |i| i.grayscale(true)))
+        .child(if art.is_empty() {
+            game_cover(g, w, h, t::RADIUS).absolute().inset_0().into_any_element()
+        } else {
+            picture(&art).absolute().inset_0().size_full().rounded(px(t::RADIUS)).object_fit(ObjectFit::Cover).when(!installed, |i| i.grayscale(true)).into_any_element()
+        })
         .when(!installed, |d| d.child(div().absolute().inset_0().rounded(px(t::RADIUS)).bg(rgba(0x00000073))))
         // .shade: transparent 50% -> rgba(5,6,9,.92)
         .child(div().absolute().inset_0().rounded(px(t::RADIUS)).bg(linear_gradient(180., linear_color_stop(rgba(0x05060900), 0.5), linear_color_stop(rgba(0x050609eb), 1.))))
@@ -399,7 +406,7 @@ pub fn render_mine(me: &mut ModNest, cx: &mut Context<ModNest>) -> impl IntoElem
                         .gap(px(10.))
                         .py(px(4.))
                         .cursor_pointer()
-                        .child(picture(&s(g, "capsule")).w(px(30.)).h(px(45.)).rounded(px(5.)).object_fit(ObjectFit::Cover).bg(t::surface_2()))
+                        .child(game_cover(g, 30., 45., 5.).flex_none())
                         .child(div().text_color(t::strong()).font_weight(FontWeight::BOLD).text_size(px(15.)).child(s(g, "gameName")))
                         .child(div().text_color(t::muted()).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(plural(arr(g, "profiles").len(), "profile")))
                         .on_click(cx.listener(move |this, _, window, cx| this.open_game(gid2.clone(), crate::app::Tab::Installed, window, cx))),

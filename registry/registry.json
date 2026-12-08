@@ -286,8 +286,7 @@
                          "detect":  [
 
                                     ],
-                         "sha256":  "94c9e9cda791fa331206a8bef7b2de38f3098e50f0a1df6481faec621c28d0b8",
-                         "icon":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/studio-mcp-plus.png"
+                         "sha256":  "94c9e9cda791fa331206a8bef7b2de38f3098e50f0a1df6481faec621c28d0b8"
                      }
                  ],
     "localGames":  [
@@ -297,8 +296,7 @@
                            "loader":  "Tools",
                            "installPath":  "%LOCALAPPDATA%\\Roblox",
                            "launch":  "Versions/*/RobloxStudioBeta.exe",
-                           "capsule":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/roblox-studio-capsule.png",
-                           "hero":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/roblox-studio-hero.png",
+                           "iconFrom":  "Versions/*/RobloxStudioBeta.exe",
                            "basePackages":  [
 
                                             ]

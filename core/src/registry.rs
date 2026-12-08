@@ -34,6 +34,9 @@ pub struct OwnGame {
     pub capsule: Option<String>,
     #[serde(default)]
     pub hero: Option<String>,
+    /// The game's own icon, read from its installed .exe (same pattern rules as `launch`).
+    #[serde(default)]
+    pub icon_from: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

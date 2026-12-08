@@ -94,7 +94,6 @@ fn banner(me: &ModNest, st: &Value, g: &Value, updates: usize, width: f32, cx: &
     let installed = b(g, "installed");
     let can_play = installed && b(g, "launchable");
     let hero = so(g, "hero").or_else(|| so(g, "cover")).unwrap_or_default();
-    let capsule = so(g, "capsule").or_else(|| so(g, "cover")).unwrap_or_default();
     let base_missing = !arr(st, "baseMissing").is_empty();
     let chips = div()
         .flex()
@@ -162,7 +161,13 @@ fn banner(me: &ModNest, st: &Value, g: &Value, updates: usize, width: f32, cx: &
         .h(px(t::BANNER_H))
         .bg(rgb(0x0c0e12))
         .overflow_hidden()
-        .child(fitted(&hero, width, t::BANNER_H, if so(g, "hero").is_some() { 1920. / 620. } else { 460. / 215. }, 0.3).absolute().inset_0())
+        .child(if hero.is_empty() && so(g, "icon").is_some() {
+            plain_banner().absolute().inset_0().size_full().into_any_element()
+        } else if hero.is_empty() {
+            placeholder("banner").absolute().inset_0().size_full().object_fit(ObjectFit::Cover).into_any_element()
+        } else {
+            fitted(&hero, width, t::BANNER_H, if so(g, "hero").is_some() { 1920. / 620. } else { 460. / 215. }, 0.3).absolute().inset_0().into_any_element()
+        })
         // two gradients from .banner::after
         .child(div().absolute().inset_0().bg(linear_gradient(90., linear_color_stop(rgba(0x111318f2), 0.), linear_color_stop(rgba(0x1113188c), 0.55))))
         .child(div().absolute().inset_0().bg(linear_gradient(90., linear_color_stop(rgba(0x1113188c), 0.55), linear_color_stop(rgba(0x11131833), 1.))).opacity(1.))
@@ -176,7 +181,7 @@ fn banner(me: &ModNest, st: &Value, g: &Value, updates: usize, width: f32, cx: &
                 .flex()
                 .items_end()
                 .gap(px(18.))
-                .child(picture(&capsule).w(px(76.)).h(px(114.)).flex_none().rounded(px(8.)).object_fit(ObjectFit::Cover).bg(t::surface_2()))
+                .child(game_cover(g, 76., 114., 8.).flex_none())
                 .child(div().flex().flex_col().min_w_0().child(div().text_size(px(26.)).font_weight(FontWeight::BOLD).text_color(white()).line_height(relative(1.1)).mb(px(6.)).child(s(g, "name"))).child(chips))
                 .child(div().flex_1())
                 .child(div().flex().items_center().gap(px(8.)).child(profile_btn).child(play)),
@@ -632,7 +637,7 @@ fn browse_card(me: &ModNest, m: &Value, packs: bool, w: f32, cx: &mut Context<Mo
     // .thumb: square, full card width
     let thumb: AnyElement = match so(m, "icon") {
         Some(url) => picture(&url).w(px(w - 2.)).h(px(w - 2.)).object_fit(ObjectFit::Cover).bg(t::surface_3()).into_any_element(),
-        None => letter_icon(&s(m, "title"), w - 2., 0., 42.).font_weight(FontWeight::EXTRA_BOLD).into_any_element(),
+        None => placeholder("mod").w(px(w - 2.)).h(px(w - 2.)).into_any_element(),
     };
     let has_dl = m.get("downloads").map(|x| !x.is_null()).unwrap_or(false);
     div()

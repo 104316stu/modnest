@@ -1,6 +1,7 @@
 //! ModNest core: everything the app does (games, mods, profiles, catalogs), with no UI.
 //! The Tauri app and the native GPUI app both call these functions.
 pub mod claude_config;
+pub mod exe_icon;
 pub mod installer;
 pub mod profiles;
 pub mod registry;
@@ -163,6 +164,8 @@ pub struct GameView {
     ts_id: Option<String>,
     /// Play can start it (Steam game, a game added with its .exe, or a catalog game that says how).
     launchable: bool,
+    /// Square icon of the game itself (from its installed .exe), for games without Steam art.
+    icon: Option<String>,
     /// Found by its folder rather than through Steam.
     local: bool,
 }
@@ -343,7 +346,14 @@ fn view(st: &Core, g: &Game) -> GameView {
         ts_id: g.ts.as_ref().map(|c| c.id.clone()),
         launchable: app_id.is_some() || g.custom.as_ref().and_then(|c| c.exe.as_ref()).is_some() || g.own.as_ref().and_then(|o| o.launch.as_ref()).is_some(),
         local: g.local_path().is_some(),
+        icon: g.own.as_ref().and_then(|o| o.icon_from.as_deref()).zip(game_path(st, g)).and_then(|(pat, root)| newest_match(&root, pat)).map(|exe| exe_icon_url(&exe)),
     }
+}
+
+/// "http://art.localhost/exe/<path as hex>": the icon inside that .exe (see art_file).
+fn exe_icon_url(exe: &Path) -> String {
+    let hex: String = exe.to_string_lossy().bytes().map(|b| format!("{b:02x}")).collect();
+    format!("http://art.localhost/exe/{hex}")
 }
 
 /// Steam header images for installed games (newer games use hashed URLs), fetched once and remembered.
@@ -2219,25 +2229,16 @@ impl Core {
     }
 }
 
-/// Catalog art built into the app, so it shows before it's on GitHub and without internet.
-const ICONS_URL: &str = "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/";
-const BUNDLED_ICONS: &[(&str, &[u8])] = &[
-    ("roblox-studio-capsule.png", include_bytes!("../../registry/icons/roblox-studio-capsule.png")),
-    ("roblox-studio-hero.png", include_bytes!("../../registry/icons/roblox-studio-hero.png")),
-    ("studio-mcp-plus.png", include_bytes!("../../registry/icons/studio-mcp-plus.png")),
-];
-
 /// Local file for an image URL, when there is one: Steam's cached game art ("http://art.localhost/<appid>/<kind>")
-/// or catalog art built into the app (written once to a temp folder).
+/// or the icon inside a game's .exe ("http://art.localhost/exe/<path as hex>").
 pub fn art_file(url: &str) -> Option<PathBuf> {
-    if let Some(name) = url.strip_prefix(ICONS_URL) {
-        let (_, bytes) = BUNDLED_ICONS.iter().find(|(n, _)| *n == name)?;
-        let path = std::env::temp_dir().join("modnest-icons").join(name);
-        if std::fs::metadata(&path).map(|m| m.len() != bytes.len() as u64).unwrap_or(true) {
-            std::fs::create_dir_all(path.parent()?).ok()?;
-            std::fs::write(&path, bytes).ok()?;
+    if let Some(hex) = url.strip_prefix("http://art.localhost/exe/") {
+        let bytes: Vec<u8> = (0..hex.len()).step_by(2).filter_map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect();
+        let path = PathBuf::from(String::from_utf8(bytes).ok()?);
+        if !path.extension().map(|e| e.eq_ignore_ascii_case("exe")).unwrap_or(false) {
+            return None;
         }
-        return Some(path);
+        return exe_icon::icon_file(&path);
     }
     let rest = url.strip_prefix("http://art.localhost/")?;
     let (id, kind) = rest.split_once('/')?;

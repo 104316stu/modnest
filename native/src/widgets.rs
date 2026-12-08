@@ -234,7 +234,7 @@ pub fn letter_icon(title: &str, size: f32, radius: f32, text: f32) -> Div {
 pub fn mod_icon(v: &Value) -> AnyElement {
     match so(v, "icon") {
         Some(url) => picture(&url).size(px(t::ICON)).flex_none().rounded(px(8.)).object_fit(ObjectFit::Cover).bg(t::surface_3()).into_any_element(),
-        None => letter_icon(&s(v, "title"), t::ICON, 8., 16.).into_any_element(),
+        None => placeholder("mod").size(px(t::ICON)).flex_none().rounded(px(8.)).into_any_element(),
     }
 }
 
@@ -247,3 +247,50 @@ pub trait Ellipsis: Styled + Sized {
     }
 }
 impl<T: Styled> Ellipsis for T {}
+
+// ---------- placeholders for games and mods without their own art ----------
+
+fn placeholder_image(kind: &str) -> std::sync::Arc<Image> {
+    use std::sync::{Arc, OnceLock};
+    static COVER: OnceLock<Arc<Image>> = OnceLock::new();
+    static BANNER: OnceLock<Arc<Image>> = OnceLock::new();
+    static MOD: OnceLock<Arc<Image>> = OnceLock::new();
+    let (cell, bytes): (&OnceLock<Arc<Image>>, &'static [u8]) = match kind {
+        "banner" => (&BANNER, include_bytes!("../assets/placeholders/banner.png")),
+        "mod" => (&MOD, include_bytes!("../assets/placeholders/mod.png")),
+        _ => (&COVER, include_bytes!("../assets/placeholders/cover.png")),
+    };
+    cell.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))).clone()
+}
+
+/// Built-in placeholder art: "cover" (tall), "banner" (wide) or "mod" (square icon).
+pub fn placeholder(kind: &str) -> Img {
+    img(placeholder_image(kind))
+}
+
+/// A game's tall art: its own cover, else the placeholder with the game's real icon (if known) in the middle.
+pub fn game_cover(g: &Value, w: f32, h: f32, radius: f32) -> Div {
+    if let Some(art) = so(g, "capsule").or_else(|| so(g, "cover")) {
+        return div().size(px(w)).h(px(h)).child(picture(&art).size_full().rounded(px(radius)).object_fit(ObjectFit::Cover));
+    }
+    let icon_size = (w * 0.5).round();
+    match so(g, "icon") {
+        // The game's own icon on a plain dark backdrop.
+        Some(icon) => div()
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(radius))
+            .bg(linear_gradient(180., linear_color_stop(rgb(0x1d2433), 0.), linear_color_stop(rgb(0x0d1015), 1.)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(picture(&icon).size(px(icon_size)).rounded(px(icon_size * 0.18))),
+        // Nothing of its own: the placeholder art.
+        None => div().w(px(w)).h(px(h)).child(placeholder("cover").size_full().rounded(px(radius)).object_fit(ObjectFit::Cover)),
+    }
+}
+
+/// Plain dark banner backdrop (games that have an icon but no banner art).
+pub fn plain_banner() -> Div {
+    div().bg(linear_gradient(160., linear_color_stop(rgb(0x1d2433), 0.), linear_color_stop(rgb(0x0d1015), 1.)))
+}
