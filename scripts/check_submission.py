@@ -95,6 +95,9 @@ def check(path, reg, all_subs):
     t = sub.get("installType")
     if t and t not in INSTALL_TYPES:
         problems.append(f"\"installType\" must be one of {sorted(INSTALL_TYPES)}")
+    # Packages that change Claude Code's settings are added by the catalog owner only.
+    if "claudeMcp" in sub:
+        problems.append("\"claudeMcp\" can't be set in a submission")
     for k in ("sourceCode", "website", "icon", "download"):
         v = sub.get(k)
         if v and not str(v).startswith("https://"):

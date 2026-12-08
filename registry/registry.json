@@ -265,6 +265,40 @@
                                     ],
                          "sha256":  "802977ff9dcd0757024547482b2f95c5cf19d4ccd57c389edf980dba18455c90",
                          "icon":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/logshare.png"
+                     },
+                     {
+                         "id":  "studio-mcp-plus",
+                         "games":  [
+                                       "roblox-studio"
+                                   ],
+                         "name":  "studio-mcp-plus",
+                         "author":  "104316stu",
+                         "description":  "Roblox Studio's MCP for Claude, plus 10 tools: full logs, script checks, playtest reports, UI audits, and screenshots that aren't blank. ModNest points Claude's Roblox_Studio server at it and puts the original back when you remove it.",
+                         "version":  "0.1.0",
+                         "category":  "Tool",
+                         "installType":  "folder",
+                         "installFolder":  "ModNest/studio-mcp-plus",
+                         "claudeMcp":  true,
+                         "dependencies":  [
+
+                                          ],
+                         "download":  "https://github.com/104316stu/modnest/releases/download/studio-mcp-plus-0.1.0/studio-mcp-plus-0.1.0.zip",
+                         "detect":  [
+
+                                    ],
+                         "sha256":  "66c9851e92a1bc9008b08b5a60bc36cf1c31bf5e5a22f2ffa4b6a9abe229203e"
                      }
-                 ]
+                 ],
+    "localGames":  [
+                       {
+                           "id":  "roblox-studio",
+                           "name":  "Roblox Studio",
+                           "loader":  "Tools",
+                           "installPath":  "%LOCALAPPDATA%\\Roblox",
+                           "launch":  "Versions/*/RobloxStudioBeta.exe",
+                           "basePackages":  [
+
+                                            ]
+                       }
+                   ]
 }

@@ -1,5 +1,6 @@
 //! ModNest core: everything the app does (games, mods, profiles, catalogs), with no UI.
 //! The Tauri app and the native GPUI app both call these functions.
+pub mod claude_config;
 pub mod installer;
 pub mod profiles;
 pub mod registry;
@@ -90,7 +91,22 @@ impl Game {
     fn bepinex(&self) -> bool {
         match &self.custom {
             Some(c) => c.loader.starts_with("bepinex"),
-            None => !self.melon && (self.own.is_some() || self.ts.is_some()),
+            None => {
+                let own = self.own.as_ref().map(|o| o.loader.to_ascii_lowercase().starts_with("bepinex") || !o.base_packages.is_empty()).unwrap_or(false);
+                !self.melon && (own || self.ts.is_some())
+            }
+        }
+    }
+    /// A catalog game that isn't on Steam: its folder comes from the catalog (e.g. %LOCALAPPDATA%\Roblox).
+    fn local_path(&self) -> Option<PathBuf> {
+        self.own.as_ref()?.install_path.as_deref().map(expand_env)
+    }
+    /// Claude Code MCP entry this game's MCP-server packages take over: (entry name, what to put back).
+    /// Decided here, never by the catalog, so a catalog entry can't point Claude at other programs.
+    fn mcp_entry(&self) -> Option<(&'static str, serde_json::Value)> {
+        match self.id.as_str() {
+            "roblox-studio" => Some(("Roblox_Studio", json!({"type": "stdio", "command": "cmd.exe", "args": ["/c", "cd /d %LOCALAPPDATA%\\Roblox && .\\mcp.bat"], "env": {}}))),
+            _ => None,
         }
     }
     /// Ids a catalog package may use for this game: its own id, or "ts-<community>" for its Thunderstore game.
@@ -145,10 +161,37 @@ pub struct GameView {
     mods_folder: Option<String>,
     /// Thunderstore community id (for linking games added by hand).
     ts_id: Option<String>,
+    /// Play can start it (Steam game, a game added with its .exe, or a catalog game that says how).
+    launchable: bool,
+    /// Found by its folder rather than through Steam.
+    local: bool,
 }
 
 fn squash(s: &str) -> String {
     thunderstore::squash(s)
+}
+
+/// "%LOCALAPPDATA%" and other %VARIABLES% in a path, filled in from the environment.
+fn expand_env(s: &str) -> PathBuf {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('%') {
+            Some(j) => {
+                let name = &after[..j];
+                out.push_str(&std::env::var(name).unwrap_or_else(|_| format!("%{name}%")));
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    PathBuf::from(out)
 }
 
 /// Builds the full game list: your catalog, every Thunderstore game, CurseForge games (with a key)
@@ -199,8 +242,9 @@ fn all_games(st: &Core) -> Vec<Game> {
         if let Some(g) = &cf { claimed_cf.insert(g.id); }
         out.push(Game { id: c.id.clone(), name: c.name.clone(), app_ids: ids, own: None, melon: c.loader == "melonloader", ts, cf, custom: Some(c.clone()) });
     }
-    // 2. Your catalog's games (they also get the matching Thunderstore / CurseForge community).
-    for g in &reg.games {
+    // 2. Your catalog's games (they also get the matching Thunderstore / CurseForge community),
+    //    including the ones that aren't on Steam.
+    for g in reg.games.iter().chain(reg.local_games.iter()) {
         let ts = ts_for(&g.steam_app_ids, &g.name, g.thunderstore.as_deref());
         let cf = cf_for(&g.steam_app_ids, &g.name, None);
         if let Some(t) = &ts { claimed_ts.insert(t.id.clone()); }
@@ -235,6 +279,9 @@ fn game_path(st: &Core, g: &Game) -> Option<PathBuf> {
         if Path::new(&p).exists() {
             return Some(PathBuf::from(p));
         }
+    }
+    if let Some(p) = g.local_path() {
+        return Some(p).filter(|p| p.exists());
     }
     let steam = st.steam.lock().unwrap();
     g.app_ids.iter().find_map(|id| steam.get(id).map(|s| s.path.clone()))
@@ -275,6 +322,8 @@ fn view(st: &Core, g: &Game) -> GameView {
     let ts_cover = g.ts.as_ref().and_then(|c| c.cover.clone());
     let ts_hero = g.ts.as_ref().and_then(|c| c.hero.clone());
     let cf_cover = g.cf.as_ref().and_then(|c| c.cover.clone());
+    let own_capsule = g.own.as_ref().and_then(|o| o.capsule.clone());
+    let own_hero = g.own.as_ref().and_then(|o| o.hero.clone());
     GameView {
         id: g.id.clone(),
         name: g.name.clone(),
@@ -285,13 +334,15 @@ fn view(st: &Core, g: &Game) -> GameView {
         loader: g.loader_name(),
         app_id,
         mod_count,
-        capsule: app_id.and_then(|id| art_url(id, "capsule")).or(ts_cover).or_else(|| cf_cover.clone()).or_else(|| header.clone()),
-        hero: app_id.and_then(|id| art_url(id, "hero")).or(ts_hero).or_else(|| header.clone()).or(cf_cover),
+        capsule: app_id.and_then(|id| art_url(id, "capsule")).or(ts_cover).or_else(|| cf_cover.clone()).or_else(|| header.clone()).or_else(|| own_capsule.clone()),
+        hero: app_id.and_then(|id| art_url(id, "hero")).or(ts_hero).or_else(|| header.clone()).or(cf_cover).or(own_hero).or(own_capsule),
         cover: header,
         active_profile: active,
         custom: g.custom.clone(),
         mods_folder: folder.or_else(|| g.custom.as_ref().map(|c| c.mods_folder.clone())),
         ts_id: g.ts.as_ref().map(|c| c.id.clone()),
+        launchable: app_id.is_some() || g.custom.as_ref().and_then(|c| c.exe.as_ref()).is_some() || g.own.as_ref().and_then(|o| o.launch.as_ref()).is_some(),
+        local: g.local_path().is_some(),
     }
 }
 
@@ -567,11 +618,13 @@ fn apply_steam_mode(st: &Core, g: &Game, root: &Path) -> CmdResult<()> {
 fn reconcile(st: &Core, g: &Game, root: &Path) {
     let reg = st.registry.lock().unwrap().clone();
     let base = cached_base_keys(st, g);
+    // MCP servers are kept even when their files are gone: then they show up as needing a repair.
+    let mcp_keys: HashSet<String> = st.store.lock().unwrap().data.games.get(&g.id).map(|r| r.installed.keys().filter(|k| mcp_package(st, g, k)).cloned().collect()).unwrap_or_default();
     let mut s = st.store.lock().unwrap();
     let rec = s.game(&g.id);
 
-    rec.installed.retain(|_, m| {
-        if m.files.is_empty() {
+    rec.installed.retain(|k, m| {
+        if m.files.is_empty() || mcp_keys.contains(k) {
             return true;
         }
         m.files.iter().any(|f| {
@@ -592,6 +645,7 @@ fn reconcile(st: &Core, g: &Game, root: &Path) {
         files,
         dependencies: vec![],
         auto: false,
+        hashes: Default::default(),
     };
     // Catalog packages for this game (and catalog loaders used by games added by hand).
     for p in reg.packages.iter().filter(|p| (g.in_catalog(p) || base.contains(&format!("own:{}", p.id))) && !p.detect.is_empty()) {
@@ -672,6 +726,8 @@ pub struct GameState {
     steam_switchable: bool,
     /// Dependencies of installed mods that are missing ("ts:Namespace-Name" ...).
     missing_deps: Vec<String>,
+    /// Installed packages that need a repair (files changed or missing, or Claude's entry moved).
+    broken: Vec<String>,
 }
 
 /// Rough version compare: true if `b` is newer than `a`.
@@ -740,7 +796,7 @@ fn state_of(st: &Core, g: &Game) -> GameState {
         })
         .collect();
     profiles.sort_by(|a, b| b.active.cmp(&a.active).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    GameState { game: view(st, g), mods, base_missing, profiles, steam_vanilla: steam_vanilla(st, g), steam_switchable, missing_deps: missing_deps(st, g) }
+    GameState { game: view(st, g), mods, base_missing, profiles, steam_vanilla: steam_vanilla(st, g), steam_switchable, missing_deps: missing_deps(st, g), broken: mcp_broken(st, g) }
 }
 
 fn emit_progress(e: &Emitter, game: &str, key: &str, title: &str, stage: &str, fraction: f64) {
@@ -796,7 +852,8 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
             vec![]
         } else {
             let cached = cache_file(st, &p.key, &p.version);
-            if let Ok(b) = std::fs::read(&cached) {
+            // A cached copy must still match the catalog's checksum (a changed file is downloaded again).
+            if let Some(b) = std::fs::read(&cached).ok().filter(|b| p.sha256.as_ref().map(|w| installer::sha256_hex(b).eq_ignore_ascii_case(w)).unwrap_or(true)) {
                 b
             } else if let Some((b, v)) = from_manager_cache(st, g, &p.key, Some(&p.version))
                 // Already on this PC from Thunderstore Mod Manager / r2modman: use that copy, even if it's an
@@ -832,6 +889,12 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
             }
         };
         progress(st, &g.id, &p.key, &p.title, "install", 1.0);
+        // An MCP server for Claude: Claude may be running the old exe, so files are moved aside rather than
+        // overwritten, and only a package with a checksum is accepted.
+        let mcp = mcp_package(st, g, &p.key);
+        if mcp && p.sha256.is_none() {
+            return Err(format!("{}: the catalog entry has no checksum.", p.title));
+        }
 
         let old = st.store.lock().unwrap().data.games.get(&g.id).and_then(|r| r.installed.get(&p.key).cloned());
         let (root2, layout, folder, file_name) = (root.clone(), p.layout, p.folder.clone(), p.file_name.clone());
@@ -839,7 +902,14 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
         let files = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<String>> {
             // Remove the old version's files first so renamed/deleted files don't linger.
             if !old_files.is_empty() && layout != Layout::Root {
-                installer::remove_files(&root2, &old_files)?;
+                if mcp {
+                    installer::move_aside(&root2, &old_files)?;
+                } else {
+                    installer::remove_files(&root2, &old_files)?;
+                }
+            }
+            if mcp {
+                installer::move_aside(&root2, &installer::planned_files(layout, &folder, &bytes)?)?;
             }
             if layout == Layout::Modpack {
                 return Ok(vec![]);
@@ -858,6 +928,7 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
             installer::set_enabled(&root, &files, false).map_err(err)?;
         }
         let auto = if explicit.contains(&p.key) { false } else { old.as_ref().map(|o| o.auto).unwrap_or(true) };
+        let hashes = if mcp { installer::hash_files(&root, &files) } else { Default::default() };
         let mut s = st.store.lock().unwrap();
         s.game(&g.id).installed.insert(
             p.key.clone(),
@@ -873,11 +944,16 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
                 files,
                 dependencies: p.deps.clone(),
                 auto,
+                hashes,
             },
         );
         s.save();
         drop(s);
         st.latest.lock().unwrap().insert(format!("{}|{}", g.id, p.key), p.version.clone());
+        // The exe is in place: now Claude's entry can point at it.
+        if mcp && !was_disabled {
+            mcp_point(st, g, &root, &p.key)?;
+        }
         progress(st, &g.id, &p.key, &p.title, "done", 1.0);
     }
 
@@ -899,7 +975,12 @@ fn uninstall_inner(st: &Core, g: &Game, root: &Path, key: &str) -> CmdResult<()>
     while let Some(k) = queue.pop() {
         let rec = st.store.lock().unwrap().data.games.get(&g.id).and_then(|r| r.installed.get(&k).cloned());
         if let Some(m) = rec {
-            installer::remove_files(root, &m.files).map_err(err)?;
+            if mcp_package(st, g, &k) {
+                mcp_restore(st, g, root, &k)?;
+                installer::move_aside(root, &m.files).map_err(err)?;
+            } else {
+                installer::remove_files(root, &m.files).map_err(err)?;
+            }
             let mut s = st.store.lock().unwrap();
             s.game(&g.id).installed.remove(&k);
             s.save();
@@ -919,14 +1000,96 @@ fn uninstall_inner(st: &Core, g: &Game, root: &Path, key: &str) -> CmdResult<()>
 }
 
 fn set_enabled_inner(st: &Core, g: &Game, root: &Path, key: &str, enabled: bool) -> CmdResult<()> {
-    let files = st.store.lock().unwrap().data.games.get(&g.id).and_then(|r| r.installed.get(key)).map(|m| m.files.clone()).unwrap_or_default();
+    let mcp = mcp_package(st, g, key);
+    // Claude goes back to its own entry before the exe is switched off, and only after it's back on again.
+    if mcp && !enabled {
+        mcp_restore(st, g, root, key)?;
+    }
+    let files = installed_files(st, g, key);
     installer::set_enabled(root, &files, enabled).map_err(err)?;
     let mut s = st.store.lock().unwrap();
     if let Some(m) = s.game(&g.id).installed.get_mut(key) {
         m.enabled = enabled;
     }
     s.save();
+    drop(s);
+    if mcp && enabled {
+        mcp_point(st, g, root, key)?;
+    }
     Ok(())
+}
+
+fn installed_files(st: &Core, g: &Game, key: &str) -> Vec<String> {
+    st.store.lock().unwrap().data.games.get(&g.id).and_then(|r| r.installed.get(key)).map(|m| m.files.clone()).unwrap_or_default()
+}
+
+// ---------- Claude Code MCP servers (studio-mcp-plus for Roblox Studio) ----------
+
+/// True when `key` is a catalog package marked as an MCP server and this game has a Claude entry for it.
+fn mcp_package(st: &Core, g: &Game, key: &str) -> bool {
+    g.mcp_entry().is_some() && key.strip_prefix("own:").and_then(|id| st.registry.lock().unwrap().package(id).map(|p| p.claude_mcp)).unwrap_or(false)
+}
+
+/// The package's program: the one .exe among its installed files.
+fn mcp_exe(root: &Path, files: &[String]) -> Option<PathBuf> {
+    let exes: Vec<&String> = files.iter().filter(|f| f.to_ascii_lowercase().ends_with(".exe")).collect();
+    if exes.len() != 1 {
+        return None;
+    }
+    installer::safe_join(root, exes[0]).ok()
+}
+
+fn mcp_value(exe: &Path) -> serde_json::Value {
+    json!({"type": "stdio", "command": exe.to_string_lossy().replace('/', "\\"), "args": [], "env": {}})
+}
+
+fn same_path(a: &str, b: &Path) -> bool {
+    let n = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    n(a) == n(&b.to_string_lossy())
+}
+
+/// Whether Claude's entry currently starts this exe.
+fn mcp_points_at(name: &str, exe: &Path) -> bool {
+    claude_config::config_path()
+        .and_then(|p| claude_config::read_server(&p, name))
+        .and_then(|v| v.get("command").and_then(|c| c.as_str()).map(|c| same_path(c, exe)))
+        .unwrap_or(false)
+}
+
+/// Points Claude's entry (e.g. Roblox_Studio) at the installed exe. Only call once the exe is in place.
+fn mcp_point(st: &Core, g: &Game, root: &Path, key: &str) -> CmdResult<()> {
+    let Some((name, _)) = g.mcp_entry().filter(|_| mcp_package(st, g, key)) else { return Ok(()) };
+    let exe = mcp_exe(root, &installed_files(st, g, key)).filter(|e| e.is_file()).ok_or("The installed package has no program to start.")?;
+    let path = claude_config::config_path().ok_or("Can't find Claude Code's settings file.")?;
+    claude_config::write_server(&path, name, &mcp_value(&exe)).map_err(|e| format!("Couldn't update Claude Code's settings: {e}"))
+}
+
+/// Puts Claude's original entry back, but only if it still points at our exe (a change made by hand stays).
+fn mcp_restore(st: &Core, g: &Game, root: &Path, key: &str) -> CmdResult<()> {
+    let Some((name, original)) = g.mcp_entry().filter(|_| mcp_package(st, g, key)) else { return Ok(()) };
+    let Some(exe) = mcp_exe(root, &installed_files(st, g, key)) else { return Ok(()) };
+    if !mcp_points_at(name, &exe) {
+        return Ok(());
+    }
+    let path = claude_config::config_path().ok_or("Can't find Claude Code's settings file.")?;
+    claude_config::write_server(&path, name, &original).map_err(|e| format!("Couldn't update Claude Code's settings: {e}"))
+}
+
+/// Switched-on MCP packages that need a repair: a file is missing or changed, or Claude's entry no longer
+/// points at the exe.
+fn mcp_broken(st: &Core, g: &Game) -> Vec<String> {
+    let Some((name, _)) = g.mcp_entry() else { return vec![] };
+    let Some(root) = game_path(st, g) else { return vec![] };
+    let mods: Vec<Installed> = st.store.lock().unwrap().data.games.get(&g.id).map(|r| r.installed.values().filter(|m| m.enabled).cloned().collect()).unwrap_or_default();
+    mods.into_iter()
+        .filter(|m| mcp_package(st, g, &m.key))
+        .filter(|m| {
+            let files_ok = m.hashes.is_empty() || installer::hash_files(&root, &m.files) == m.hashes;
+            let cfg_ok = mcp_exe(&root, &m.files).map(|exe| exe.is_file() && mcp_points_at(name, &exe)).unwrap_or(false);
+            !(files_ok && cfg_ok)
+        })
+        .map(|m| m.key)
+        .collect()
 }
 
 /// The mods you chose yourself (not the loader, not dependencies).
@@ -1216,6 +1379,11 @@ fn running_in(root: &Path) -> Vec<(sysinfo::Pid, String)> {
 /// Refuses to change mods while the game is open. The UI recognises the "GAME_RUNNING|" prefix
 /// and offers to close the game and try again.
 fn ensure_not_running(st: &Core, g: &Game) -> CmdResult<()> {
+    // Games found by folder (Roblox Studio): their programs run from that folder too, but ModNest only
+    // adds its own files there and moves a running .exe aside, so there's nothing to close (or kill).
+    if g.local_path().is_some() {
+        return Ok(());
+    }
     let Some(root) = game_path(st, g) else { return Ok(()) };
     if running_in(&root).is_empty() {
         return Ok(());
@@ -1226,6 +1394,9 @@ fn ensure_not_running(st: &Core, g: &Game) -> CmdResult<()> {
 /// The name of the game's program if it's running right now (for the UI to ask before changing mods).
 pub fn game_running(st: &Core, game_id: String) -> CmdResult<Option<String>> {
     let g = find_game(&st, &game_id)?;
+    if g.local_path().is_some() {
+        return Ok(None);
+    }
     Ok(game_path(&st, &g).and_then(|root| running_in(&root).into_iter().next().map(|(_, n)| n)))
 }
 
@@ -1512,7 +1683,7 @@ pub async fn install_file(st: &Core, game_id: String, path: PathBuf) -> CmdResul
         let mut s = st.store.lock().unwrap();
         s.game(&g.id).installed.insert(
             key.clone(),
-            Installed { key, title, author, version, layout: layout.as_str().into(), enabled: true, adopted: false, icon: None, files, dependencies: vec![], auto: false },
+            Installed { key, title, author, version, layout: layout.as_str().into(), enabled: true, adopted: false, icon: None, files, dependencies: vec![], auto: false, hashes: Default::default() },
         );
         s.save();
     }
@@ -1537,6 +1708,11 @@ pub fn launch(st: &Core, game_id: String, vanilla: bool) -> CmdResult<()> {
     if let Some(root) = game_path(&st, &g) {
         apply_steam_mode(&st, &g, &root)?;
     }
+    if let (Some(pattern), Some(root)) = (g.own.as_ref().and_then(|o| o.launch.clone()), game_path(&st, &g)) {
+        let exe = newest_match(&root, &pattern).ok_or_else(|| format!("Couldn't find {} to start it.", g.name))?;
+        std::process::Command::new(&exe).current_dir(exe.parent().unwrap_or(&root)).spawn().map_err(err)?;
+        return Ok(());
+    }
     let Some(id) = g.app_ids.first().copied() else {
         // Not a Steam game: start its .exe directly with the same mods on/off switch.
         let exe = g.custom.as_ref().and_then(|c| c.exe.clone()).ok_or("ModNest doesn't know how to start this game. Start it yourself.")?;
@@ -1554,6 +1730,24 @@ pub fn launch(st: &Core, game_id: String, vanilla: bool) -> CmdResult<()> {
     // No steam.exe found: the steam:// link carries the same options (Steam may ask to confirm them).
     let extra = args[2..].join(" ");
     open::that_detached(format!("steam://run/{id}//{}/", extra.replace(' ', "%20"))).map_err(err)
+}
+
+/// `dir/*/file` under `root`: the match in the most recently changed folder (one `*` at most).
+fn newest_match(root: &Path, pattern: &str) -> Option<PathBuf> {
+    let Some((before, after)) = pattern.split_once('*') else {
+        return installer::safe_join(root, pattern).ok().filter(|p| p.exists());
+    };
+    let dir = installer::safe_join(root, before.trim_end_matches('/')).ok()?;
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path().join(after.trim_start_matches('/'));
+            let when = p.metadata().ok()?.modified().ok()?;
+            Some((when, p))
+        })
+        .max_by_key(|(when, _)| *when)
+        .map(|(_, p)| p)
 }
 
 /// Per game: should starting from Steam run the normal game (true) or the modded one (false)?
@@ -1806,6 +2000,12 @@ pub async fn repair_dependencies(st: &Core, game_id: String) -> CmdResult<GameSt
     if !missing.is_empty() {
         install_many(&st, &g, missing, false, &HashSet::new()).await?;
     }
+    // Changed or missing files come back from the (checked) download cache; Claude's entry is set again.
+    let broken = mcp_broken(&st, &g);
+    if !broken.is_empty() {
+        let keep: HashSet<String> = broken.iter().cloned().collect();
+        install_many(&st, &g, broken, true, &keep).await?;
+    }
     Ok(state_of(&st, &g))
 }
 
@@ -2022,4 +2222,60 @@ pub fn art_file(url: &str) -> Option<PathBuf> {
     let rest = url.strip_prefix("http://art.localhost/")?;
     let (id, kind) = rest.split_once('/')?;
     steam::library_art(id.parse().ok()?, kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog_game(id: &str) -> Game {
+        let reg = Registry::bundled();
+        let g = reg.games.iter().chain(reg.local_games.iter()).find(|g| g.id == id).cloned().unwrap();
+        Game { id: g.id.clone(), name: g.name.clone(), app_ids: g.steam_app_ids.clone(), own: Some(g), ts: None, cf: None, custom: None, melon: false }
+    }
+
+    #[test]
+    fn catalog_games_keep_bepinex_and_roblox_studio_has_none() {
+        assert!(catalog_game("chained-beasts").bepinex());
+        assert!(catalog_game("iron-nest").bepinex());
+        let rs = catalog_game("roblox-studio");
+        assert!(!rs.bepinex());
+        assert_eq!(mod_layout(&rs), Layout::Folder);
+        assert!(rs.local_path().is_some());
+        assert_eq!(rs.mcp_entry().map(|e| e.0), Some("Roblox_Studio"));
+        assert!(catalog_game("chained-beasts").mcp_entry().is_none());
+        // the MCP package is in the catalog with a checksum
+        let reg = Registry::bundled();
+        let p = reg.package("studio-mcp-plus").unwrap();
+        assert!(p.claude_mcp && p.sha256.is_some() && p.games == vec!["roblox-studio".to_string()]);
+    }
+
+    #[test]
+    fn expands_variables_in_paths() {
+        std::env::set_var("MODNEST_TEST_VAR", r"C:\Users\x\AppData\Local");
+        assert_eq!(expand_env(r"%MODNEST_TEST_VAR%\Roblox"), PathBuf::from(r"C:\Users\x\AppData\Local\Roblox"));
+        assert_eq!(expand_env(r"%NOT_SET_ANYWHERE_123%\x"), PathBuf::from(r"%NOT_SET_ANYWHERE_123%\x"));
+        assert_eq!(expand_env("50% off"), PathBuf::from("50% off"));
+    }
+
+    #[test]
+    fn finds_the_newest_version_folder_and_the_one_exe() {
+        let root = std::env::temp_dir().join(format!("modnest-launch-{}", std::process::id()));
+        for (v, wait) in [("version-a", false), ("version-b", true)] {
+            if wait {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            std::fs::create_dir_all(root.join("Versions").join(v)).unwrap();
+            std::fs::write(root.join("Versions").join(v).join("RobloxStudioBeta.exe"), b"x").unwrap();
+        }
+        let got = newest_match(&root, "Versions/*/RobloxStudioBeta.exe").unwrap();
+        assert!(got.ends_with("version-b/RobloxStudioBeta.exe") || got.ends_with(r"version-b\RobloxStudioBeta.exe"));
+        assert!(newest_match(&root, "Versions/*/Missing.exe").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+
+        let files = vec!["ModNest/studio-mcp-plus/studio-mcp-plus.exe".to_string(), "ModNest/studio-mcp-plus/notes.txt".to_string()];
+        assert!(mcp_exe(Path::new("C:/R"), &files).unwrap().ends_with("studio-mcp-plus.exe"));
+        assert!(mcp_exe(Path::new("C:/R"), &[files[0].clone(), "b.exe".into()]).is_none());
+        assert!(same_path(r"C:\R\ModNest\studio-mcp-plus\studio-mcp-plus.exe", Path::new("c:/r/modnest/studio-mcp-plus/studio-mcp-plus.exe")));
+    }
 }

@@ -123,7 +123,11 @@ pub fn rail(me: &ModNest, cx: &mut Context<ModNest>) -> impl IntoElement {
                         div()
                             .id(SharedString::from(format!("rail-in-{id}")))
                             .size_full()
-                            .child(fitted(&art, t::RAIL_BTN, t::RAIL_BTN, if so(g, "capsule").is_some() { 2. / 3. } else { 460. / 215. }, 0.15).child(corners(if active { 9. } else { 12. }, t::RAIL_BTN, t::rail())))
+                            .child(if art.is_empty() {
+                                letter_icon(&s(g, "name"), t::RAIL_BTN, if active { 9. } else { 12. }, 18.).into_any_element()
+                            } else {
+                                fitted(&art, t::RAIL_BTN, t::RAIL_BTN, if so(g, "capsule").is_some() { 2. / 3. } else { 460. / 215. }, 0.15).child(corners(if active { 9. } else { 12. }, t::RAIL_BTN, t::rail())).into_any_element()
+                            })
                             .on_click(cx.listener(move |this, _, window, cx| this.open_game(gid.clone(), crate::app::Tab::Installed, window, cx)))
                             .into_any_element(),
                     )

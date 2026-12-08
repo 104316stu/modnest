@@ -92,7 +92,7 @@ pub fn render(me: &mut ModNest, window: &mut Window, cx: &mut Context<ModNest>) 
 
 fn banner(me: &ModNest, st: &Value, g: &Value, updates: usize, width: f32, cx: &mut Context<ModNest>) -> impl IntoElement {
     let installed = b(g, "installed");
-    let can_play = installed && (g.get("appId").map(|v| !v.is_null()).unwrap_or(false) || so(&g["custom"], "exe").is_some());
+    let can_play = installed && b(g, "launchable");
     let hero = so(g, "hero").or_else(|| so(g, "cover")).unwrap_or_default();
     let capsule = so(g, "capsule").or_else(|| so(g, "cover")).unwrap_or_default();
     let base_missing = !arr(st, "baseMissing").is_empty();
@@ -259,6 +259,16 @@ pub fn notes(_me: &ModNest, st: &Value, cx: &mut Context<ModNest>) -> Option<Any
     let g = &st["game"];
     let installed = b(g, "installed");
     let mods = arr(st, "mods");
+    let broken = arr(st, "broken");
+    if installed && !broken.is_empty() {
+        let names: Vec<String> = broken.iter().filter_map(|k| k.as_str()).map(|k| arr(st, "mods").iter().find(|m| s(m, "key") == k).map(|m| s(m, "title")).unwrap_or_else(|| k.trim_start_matches("own:").to_string())).collect();
+        return Some(
+            note(Tone::Amber)
+                .child(div().child(format!("{} {} a repair.", names.join(", "), if names.len() == 1 { "needs" } else { "need" })))
+                .child(button("repair-broken", Btn::Primary, true).child("Repair").on_click(cx.listener(|this, _, window, cx| this.repair(window, cx))))
+                .into_any_element(),
+        );
+    }
     let md = arr(st, "missingDeps");
     if installed && !md.is_empty() {
         let names: Vec<String> = md.iter().filter_map(|k| k.as_str()).map(|k| k.split_once(':').map(|x| x.1).unwrap_or(k).split_once('-').map(|x| x.1.to_string()).unwrap_or_else(|| k.to_string()).replace('_', " ")).collect();
@@ -277,7 +287,7 @@ pub fn notes(_me: &ModNest, st: &Value, cx: &mut Context<ModNest>) -> Option<Any
     if !installed {
         return Some(
             note(Tone::Amber)
-                .child(div().child(format!("{} wasn't found in Steam.", s(g, "name"))))
+                .child(div().child(format!("{} wasn't found {}.", s(g, "name"), if b(g, "local") { "on this PC" } else { "in Steam" })))
                 .child(button("set-folder", Btn::Normal, true).child("Set game folder").on_click(cx.listener(|this, _, window, cx| this.set_game_folder(window, cx))))
                 .into_any_element(),
         );

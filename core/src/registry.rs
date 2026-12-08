@@ -22,6 +22,18 @@ pub struct OwnGame {
     /// Thunderstore community id to also browse for this game (optional; matched by Steam id/name otherwise).
     #[serde(default)]
     pub thunderstore: Option<String>,
+    /// For a game that isn't on Steam: its folder, with %VARIABLES% (e.g. "%LOCALAPPDATA%\\Roblox").
+    #[serde(default)]
+    pub install_path: Option<String>,
+    /// What Play starts, relative to the game folder; one `*` picks the newest matching folder
+    /// (e.g. "Versions/*/RobloxStudioBeta.exe").
+    #[serde(default)]
+    pub launch: Option<String>,
+    /// Art for games without Steam art: tall cover, wide banner.
+    #[serde(default)]
+    pub capsule: Option<String>,
+    #[serde(default)]
+    pub hero: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -55,6 +67,10 @@ pub struct OwnPackage {
     pub website: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
+    /// The package is an MCP server for Claude Code: once installed, ModNest points Claude's entry for this
+    /// game at the package's .exe (which entry, and what to put back, is decided by the app, not the catalog).
+    #[serde(default)]
+    pub claude_mcp: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -63,6 +79,10 @@ pub struct Registry {
     pub games: Vec<OwnGame>,
     #[serde(default)]
     pub packages: Vec<OwnPackage>,
+    /// Games that aren't on Steam (found by `installPath`). A separate list so older versions of ModNest,
+    /// which can't handle them, don't show them.
+    #[serde(default, rename = "localGames")]
+    pub local_games: Vec<OwnGame>,
 }
 
 impl Registry {
@@ -103,6 +123,17 @@ pub enum Fetched {
 /// Downloads the catalog. With `etag`, GitHub answers "unchanged" if nothing was committed since.
 pub async fn fetch(etag: Option<&str>) -> anyhow::Result<Fetched> {
     let client = reqwest::Client::builder().user_agent("ModNest (mod manager)").timeout(std::time::Duration::from_secs(10)).build()?;
+    // Tests and catalog work point ModNest at a local catalog file instead of GitHub.
+    if let Ok(path) = std::env::var("MODNEST_REGISTRY_FILE") {
+        use sha2::Digest;
+        let text = std::fs::read_to_string(&path)?;
+        let tag = format!("{:x}", sha2::Sha256::digest(text.as_bytes()));
+        if etag == Some(tag.as_str()) {
+            return Ok(Fetched::Unchanged);
+        }
+        let reg: Registry = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+        return Ok(Fetched::New(reg, text, Some(tag)));
+    }
     // Tests point ModNest at their own catalog file.
     if let Ok(url) = std::env::var("MODNEST_REGISTRY_URL") {
         let text = client.get(url).send().await?.error_for_status()?.text().await?;

@@ -24,6 +24,9 @@ pub struct Installed {
     /// Installed only because another mod needed it (removed again when nothing needs it).
     #[serde(default)]
     pub auto: bool,
+    /// SHA-256 of each file as installed, for packages that ModNest checks and repairs (Claude MCP servers).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub hashes: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

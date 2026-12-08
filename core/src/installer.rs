@@ -266,6 +266,53 @@ pub fn remove_files(root: &Path, files: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Gets files out of the way when they may be in use (a running .exe can't be overwritten or deleted on
+/// Windows, but it can be renamed): each one becomes `<name>.old-<n>`, which is deleted when possible.
+/// Leftovers from earlier calls are cleaned up too.
+pub fn move_aside(root: &Path, files: &[String]) -> Result<()> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    for rel in files {
+        let full = safe_join(root, rel)?;
+        clean_aside(&full);
+        for p in [full.clone(), with_suffix(&full)] {
+            if !p.exists() {
+                continue;
+            }
+            if fs::remove_file(&p).is_ok() {
+                continue;
+            }
+            let mut aside = p.as_os_str().to_owned();
+            aside.push(format!(".old-{stamp}"));
+            fs::rename(&p, PathBuf::from(&aside)).with_context(|| format!("Could not replace {rel}: it's in use"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes `<file>.old-*` copies left by move_aside that aren't in use any more.
+pub fn clean_aside(full: &Path) {
+    let (Some(dir), Some(name)) = (full.parent(), full.file_name().map(|n| n.to_string_lossy().to_string())) else { return };
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if n.starts_with(&format!("{name}.old-")) || n.starts_with(&format!("{name}{DISABLED}.old-")) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Where the files of a zip would go (game-relative), without writing anything.
+pub fn planned_files(layout: Layout, folder: &str, zip_bytes: &[u8]) -> Result<Vec<String>> {
+    let zip = zip::ZipArchive::new(Cursor::new(zip_bytes)).context("The download is not a valid zip file")?;
+    let names: Vec<String> = zip.file_names().map(String::from).collect();
+    Ok(plan(layout, folder, &names).into_iter().map(|(_, d)| d).collect())
+}
+
+/// SHA-256 of each file (game-relative path -> hex), for checking later that nothing changed.
+pub fn hash_files(root: &Path, files: &[String]) -> std::collections::BTreeMap<String, String> {
+    files.iter().filter_map(|rel| Some((rel.clone(), sha256_hex(&fs::read(safe_join(root, rel).ok()?).ok()?)))).collect()
+}
+
 pub fn set_enabled(root: &Path, files: &[String], enabled: bool) -> Result<()> {
     for rel in files {
         let on = safe_join(root, rel)?;
