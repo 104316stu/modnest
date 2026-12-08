@@ -2219,8 +2219,26 @@ impl Core {
     }
 }
 
-/// Local file behind an "http://art.localhost/<appid>/<kind>" URL (Steam's cached game art).
+/// Catalog art built into the app, so it shows before it's on GitHub and without internet.
+const ICONS_URL: &str = "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/";
+const BUNDLED_ICONS: &[(&str, &[u8])] = &[
+    ("roblox-studio-capsule.png", include_bytes!("../../registry/icons/roblox-studio-capsule.png")),
+    ("roblox-studio-hero.png", include_bytes!("../../registry/icons/roblox-studio-hero.png")),
+    ("studio-mcp-plus.png", include_bytes!("../../registry/icons/studio-mcp-plus.png")),
+];
+
+/// Local file for an image URL, when there is one: Steam's cached game art ("http://art.localhost/<appid>/<kind>")
+/// or catalog art built into the app (written once to a temp folder).
 pub fn art_file(url: &str) -> Option<PathBuf> {
+    if let Some(name) = url.strip_prefix(ICONS_URL) {
+        let (_, bytes) = BUNDLED_ICONS.iter().find(|(n, _)| *n == name)?;
+        let path = std::env::temp_dir().join("modnest-icons").join(name);
+        if std::fs::metadata(&path).map(|m| m.len() != bytes.len() as u64).unwrap_or(true) {
+            std::fs::create_dir_all(path.parent()?).ok()?;
+            std::fs::write(&path, bytes).ok()?;
+        }
+        return Some(path);
+    }
     let rest = url.strip_prefix("http://art.localhost/")?;
     let (id, kind) = rest.split_once('/')?;
     steam::library_art(id.parse().ok()?, kind)

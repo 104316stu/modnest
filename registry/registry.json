@@ -273,8 +273,8 @@
                                    ],
                          "name":  "studio-mcp-plus",
                          "author":  "104316stu",
-                         "description":  "Roblox Studio's MCP for Claude, plus 10 tools: full logs, script checks, playtest reports, UI audits, and screenshots that aren't blank. ModNest points Claude's Roblox_Studio server at it and puts the original back when you remove it.",
-                         "version":  "0.1.0",
+                         "description":  "Roblox Studio's MCP for Claude, plus 17 tools: full logs, script checks, playtest reports, UI audits, batch edits, performance snapshots, and screenshots that aren't blank. ModNest points Claude's Roblox_Studio server at it and puts the original back when you remove it.",
+                         "version":  "0.2.0",
                          "category":  "Tool",
                          "installType":  "folder",
                          "installFolder":  "ModNest/studio-mcp-plus",
@@ -282,11 +282,12 @@
                          "dependencies":  [
 
                                           ],
-                         "download":  "https://github.com/104316stu/modnest/releases/download/studio-mcp-plus-0.1.0/studio-mcp-plus-0.1.0.zip",
+                         "download":  "https://github.com/104316stu/modnest/releases/download/studio-mcp-plus-0.2.0/studio-mcp-plus-0.2.0.zip",
                          "detect":  [
 
                                     ],
-                         "sha256":  "66c9851e92a1bc9008b08b5a60bc36cf1c31bf5e5a22f2ffa4b6a9abe229203e"
+                         "sha256":  "77078d96bfaeffea96ad98d66557dcc4732e6510e91cc9cc63e7be429e7ab8c6",
+                         "icon":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/studio-mcp-plus.png"
                      }
                  ],
     "localGames":  [
@@ -296,6 +297,8 @@
                            "loader":  "Tools",
                            "installPath":  "%LOCALAPPDATA%\\Roblox",
                            "launch":  "Versions/*/RobloxStudioBeta.exe",
+                           "capsule":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/roblox-studio-capsule.png",
+                           "hero":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/roblox-studio-hero.png",
                            "basePackages":  [
 
                                             ]
