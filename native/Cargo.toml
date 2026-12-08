@@ -1,6 +1,6 @@
 [package]
 name = "modnest-native"
-version = "0.3.2"
+version = "0.3.3"
 description = "ModNest with a native GPUI interface (no WebView)"
 edition = "2021"
 
