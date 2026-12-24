@@ -274,7 +274,7 @@
                          "name":  "studio-mcp-plus",
                          "author":  "104316stu",
                          "description":  "Roblox Studio\u0027s MCP for Claude, plus 17 tools: full logs, script checks, playtest reports, UI audits, batch edits, performance snapshots, and screenshots that aren\u0027t blank. ModNest points Claude\u0027s Roblox_Studio server at it and puts the original back when you remove it.",
-                         "version":  "0.3.1",
+                         "version":  "0.3.2",
                          "category":  "Tool",
                          "installType":  "folder",
                          "installFolder":  "ModNest/studio-mcp-plus",
@@ -282,11 +282,11 @@
                          "dependencies":  [
 
                                           ],
-                         "download":  "https://github.com/104316stu/modnest/releases/download/studio-mcp-plus-0.3.1/studio-mcp-plus-0.3.1.zip",
+                         "download":  "https://github.com/104316stu/modnest/releases/download/studio-mcp-plus-0.3.2/studio-mcp-plus-0.3.2.zip",
                          "detect":  [
 
                                     ],
-                         "sha256":  "c43c2c58253a08d77e88f91fcb62cc0a0614f65e10f3447797a0746141ff0d0a"
+                         "sha256":  "4f111feb1b8e0e38a3ffacb6e4f86557958964448f16e51bdbbe2d4297c942b1"
                      }
                  ],
     "localGames":  [
