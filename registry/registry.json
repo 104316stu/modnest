@@ -296,7 +296,7 @@
                          "name":  "GIF Snip",
                          "author":  "104316stu",
                          "description":  "Adds a GIF button to the Snipping Tool. Press Win+Shift+S, click GIF, drag an area and record: the GIF is copied and saved next to your screenshots, and an editor opens for trimming, cropping, text and speed. Runs quietly in the background and starts with Windows; switch it off here to stop it.",
-                         "version":  "1.0.0",
+                         "version":  "1.0.1",
                          "category":  "Tool",
                          "installType":  "folder",
                          "installFolder":  "ModNest/gif-snip",
@@ -304,13 +304,13 @@
                          "dependencies":  [
 
                                           ],
-                         "download":  "https://github.com/104316stu/modnest/releases/download/gif-snip-1.0.0/gif-snip-1.0.0.zip",
+                         "download":  "https://github.com/104316stu/modnest/releases/download/gif-snip-1.0.1/gif-snip-1.0.1.zip",
                          "detect":  [
 
                                     ],
                          "website":  "https://github.com/104316stu/modnest/tree/main/tools/gif-snip",
                          "icon":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/gif-snip.png",
-                         "sha256":  "3a034121ba6c641d2a315e187ad0461dfa87ff3bdeffc68921df9bf1ddfdf337"
+                         "sha256":  "4967ef6206b645e44459a97761ba5a439d1d61a439855190d0b8304d859ad547"
                      }
                  ],
     "localGames":  [
