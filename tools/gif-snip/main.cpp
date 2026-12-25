@@ -11,6 +11,7 @@
 //   GifSnip.exe file.gif   also open that GIF in the editor
 // The Snipping Tool itself is not modified; its buttons are located through UI Automation.
 #include "engine.h"
+#include "preload.h"
 #include <windowsx.h>
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -34,6 +35,7 @@ constexpr wchar_t TITLE[] = L"GIF Snip";
 static HINSTANCE inst;
 static HWND app;
 static HANDLE wake;   // set when a Snipping Tool window may have appeared
+static HANDLE reload;   // set when the Snipping Tool's files may have left memory
 
 static Color rgb(u32 c) { return Color(0xFF000000 | c); }
 
@@ -1061,6 +1063,7 @@ static void finder() {
     ui->CreateOrCondition(isButton.p, isCombo.p, &cond);
     ui->CreateCacheRequest(&cache);
     for (PROPERTYID id : {UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_IsOffscreenPropertyId}) cache->AddProperty(id);
+    DWORD learned = 0;
     for (int misses = 0;;) {
         Spot best;
         bool any = false;
@@ -1077,6 +1080,9 @@ static void finder() {
             spot = best;
         }
         if (changed) PostMessageW(app, M_SPOT, 0, 0);
+        DWORD pid = 0;
+        if (best.target) GetWindowThreadProcessId(best.target, &pid);
+        if (pid && pid != learned) preload::learn(learned = pid);   // the button is up already, so this delays nothing
         misses = any ? 0 : misses + 1;
         const DWORD wait = misses > 3 ? INFINITE : !best.target || best.overlay ? 120 : GetForegroundWindow() == best.target ? 350 : 1500;
         WaitForSingleObject(wake, wait);
@@ -1310,6 +1316,7 @@ static int manage(const wstring &arg) {
         if (!stopRunning()) return 1;
         if (startsWithWindows()) startWithWindows(false, L"");
         DeleteFileW(shortcut().c_str());
+        preload::forget();
         return 0;
     }
     return -1;
@@ -1380,6 +1387,7 @@ static LRESULT CALLBACK appProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else openGif(nullptr, arg);
         return TRUE;
     }
+    case WM_POWERBROADCAST: if (w == PBT_APMRESUMEAUTOMATIC) SetEvent(reload); return TRUE;
     case M_OPTIONS: options(); return 0;
     case M_QUIT: quit(); return 0;
     case WM_DESTROY: closeSnip(); PostQuitMessage(0); return 0;
@@ -1433,6 +1441,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     gifButton = new GifButton;
     wake = CreateEventW(nullptr, FALSE, TRUE, nullptr);
     std::thread(finder).detach();
+    reload = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    std::thread(preload::keep, reload).detach();
     for (DWORD e : {EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_OBJECT_SHOW})
         SetWinEventHook(e, e, nullptr, onWindowEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     if (arg == L"/snip") PostMessageW(app, M_SNIP, 0, 0);
