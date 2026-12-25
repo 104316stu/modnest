@@ -1,6 +1,6 @@
 [package]
 name = "modnest-core"
-version = "0.3.3"
+version = "0.3.4"
 description = "ModNest engine: games, mods, profiles and catalogs (no UI)"
 edition = "2021"
 

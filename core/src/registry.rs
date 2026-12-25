@@ -26,7 +26,8 @@ pub struct OwnGame {
     #[serde(default)]
     pub install_path: Option<String>,
     /// What Play starts, relative to the game folder; one `*` picks the newest matching folder
-    /// (e.g. "Versions/*/RobloxStudioBeta.exe").
+    /// (e.g. "Versions/*/RobloxStudioBeta.exe"). A program somewhere else is written in full, starting
+    /// with a %VARIABLE% (e.g. "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\SnippingTool.exe").
     #[serde(default)]
     pub launch: Option<String>,
     /// Art for games without Steam art: tall cover, wide banner.
@@ -34,7 +35,8 @@ pub struct OwnGame {
     pub capsule: Option<String>,
     #[serde(default)]
     pub hero: Option<String>,
-    /// The game's own icon, read from its installed .exe (same pattern rules as `launch`).
+    /// The game's own icon, read from its installed .exe: a path like `launch`, or
+    /// "store:<package family>/<path>" for a Microsoft Store app.
     #[serde(default)]
     pub icon_from: Option<String>,
 }
@@ -74,6 +76,11 @@ pub struct OwnPackage {
     /// game at the package's .exe (which entry, and what to put back, is decided by the app, not the catalog).
     #[serde(default)]
     pub claude_mcp: bool,
+    /// The package is a program that runs in the background next to the app it's for (e.g. GIF Snip for the
+    /// Snipping Tool). ModNest starts and stops it with the package's own /enable, /disable, /stop and /start.
+    /// Which apps may have these is decided by the app, not the catalog.
+    #[serde(default)]
+    pub background: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

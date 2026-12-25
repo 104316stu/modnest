@@ -287,6 +287,30 @@
 
                                     ],
                          "sha256":  "4f111feb1b8e0e38a3ffacb6e4f86557958964448f16e51bdbbe2d4297c942b1"
+                     },
+                     {
+                         "id":  "gif-snip",
+                         "games":  [
+                                       "snipping-tool"
+                                   ],
+                         "name":  "GIF Snip",
+                         "author":  "104316stu",
+                         "description":  "Adds a GIF button to the Snipping Tool. Press Win+Shift+S, click GIF, drag an area and record: the GIF is copied and saved next to your screenshots, and an editor opens for trimming, cropping, text and speed. Runs quietly in the background and starts with Windows; switch it off here to stop it.",
+                         "version":  "1.0.0",
+                         "category":  "Tool",
+                         "installType":  "folder",
+                         "installFolder":  "ModNest/gif-snip",
+                         "background":  true,
+                         "dependencies":  [
+
+                                          ],
+                         "download":  "https://github.com/104316stu/modnest/releases/download/gif-snip-1.0.0/gif-snip-1.0.0.zip",
+                         "detect":  [
+
+                                    ],
+                         "website":  "https://github.com/104316stu/modnest/tree/main/tools/gif-snip",
+                         "icon":  "https://raw.githubusercontent.com/104316stu/modnest/main/registry/icons/gif-snip.png",
+                         "sha256":  "3a034121ba6c641d2a315e187ad0461dfa87ff3bdeffc68921df9bf1ddfdf337"
                      }
                  ],
     "localGames":  [
@@ -297,6 +321,17 @@
                            "installPath":  "%LOCALAPPDATA%\\Roblox",
                            "launch":  "Versions/*/RobloxStudioBeta.exe",
                            "iconFrom":  "Versions/*/RobloxStudioBeta.exe",
+                           "basePackages":  [
+
+                                            ]
+                       },
+                       {
+                           "id":  "snipping-tool",
+                           "name":  "Snipping Tool",
+                           "loader":  "Tools",
+                           "installPath":  "%LOCALAPPDATA%\\Packages\\Microsoft.ScreenSketch_8wekyb3d8bbwe",
+                           "launch":  "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\SnippingTool.exe",
+                           "iconFrom":  "store:Microsoft.ScreenSketch_8wekyb3d8bbwe/SnippingTool/SnippingTool.exe",
                            "basePackages":  [
 
                                             ]

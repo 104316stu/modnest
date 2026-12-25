@@ -98,6 +98,8 @@ def check(path, reg, all_subs):
     # Packages that change Claude Code's settings are added by the catalog owner only.
     if "claudeMcp" in sub:
         problems.append("\"claudeMcp\" can't be set in a submission")
+    if "background" in sub:
+        problems.append("\"background\" can't be set in a submission")
     for k in ("sourceCode", "website", "icon", "download"):
         v = sub.get(k)
         if v and not str(v).startswith("https://"):
@@ -124,6 +126,8 @@ def check(path, reg, all_subs):
             problems.append("mod loaders can't be replaced through submissions")
         if existing.get("claudeMcp"):
             problems.append("this package changes Claude Code's settings; only the catalog owner can update it")
+        if existing.get("background"):
+            problems.append("this package runs a program; only the catalog owner can update it")
         if (existing.get("author") or "").lower() != str(sub.get("author", "")).lower():
             problems.append(f"\"{sid}\" already exists by {existing.get('author')}; pick another id (only its author can update it)")
         elif existing.get("version") == sub.get("version"):

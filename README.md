@@ -64,6 +64,15 @@ Everyone's ModNest picks it up the next time they open the game. For a brand-new
 `installType`: `plugin` (goes in `BepInEx/plugins/<installFolder>`), `cf-pack` (ChainedForge content pack → `BepInEx/ChainedForgePacks/<id>`),
 `root` (game folder, for loaders). `detect` lists files that mean "already installed by hand", so existing setups are adopted instead of overwritten.
 
+### Apps that aren't games, and mods that run in the background
+
+`localGames` in `registry.json` lists apps found by folder (Roblox Studio, Snipping Tool). A package with `"background": true` is a
+program ModNest starts and stops, by running its one `.exe` with `/enable`, `/disable`, `/stop` or `/start` and waiting (0 = done).
+Which apps may have those is decided in `core/src/lib.rs` (`runs_background_mods`), and submissions can't set it.
+
+GIF Snip (the Snipping Tool's GIF button) is one. Its source is in `tools/gif-snip`; `tools\gif-snip\build.cmd` builds it to
+`dist\gif-snip`, and `publish-mod.ps1 -Id gif-snip -Version X.Y.Z -Source dist\gif-snip` publishes it.
+
 ## Releasing a new version of the app
 
 From 0.3.0 the installer contains the native app (`native/`, no WebView). It's built and signed on your PC:
@@ -118,4 +127,5 @@ registry/registry.json         your mods catalog
 scripts/publish-mod.ps1        publish a mod version
 scripts/package-native.ps1     build the signed installer with the native app
 tools/fxc-shim/                stand-in for fxc.exe so GPUI builds on the GNU toolchain
+tools/gif-snip/                GIF Snip, the Snipping Tool mod (C++)
 ```

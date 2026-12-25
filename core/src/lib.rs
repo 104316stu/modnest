@@ -110,6 +110,10 @@ impl Game {
             _ => None,
         }
     }
+    /// Apps whose mods may be background programs that ModNest starts. Decided here, like `mcp_entry`.
+    fn runs_background_mods(&self) -> bool {
+        self.id == "snipping-tool"
+    }
     /// Ids a catalog package may use for this game: its own id, or "ts-<community>" for its Thunderstore game.
     fn catalog_ids(&self) -> Vec<String> {
         let mut v = vec![self.id.clone()];
@@ -346,7 +350,7 @@ fn view(st: &Core, g: &Game) -> GameView {
         ts_id: g.ts.as_ref().map(|c| c.id.clone()),
         launchable: app_id.is_some() || g.custom.as_ref().and_then(|c| c.exe.as_ref()).is_some() || g.own.as_ref().and_then(|o| o.launch.as_ref()).is_some(),
         local: g.local_path().is_some(),
-        icon: g.own.as_ref().and_then(|o| o.icon_from.as_deref()).zip(game_path(st, g)).and_then(|(pat, root)| newest_match(&root, pat)).map(|exe| exe_icon_url(&exe)),
+        icon: g.own.as_ref().and_then(|o| o.icon_from.as_deref()).zip(game_path(st, g)).and_then(|(pat, root)| pat.strip_prefix("store:").map(store_app_file).unwrap_or_else(|| newest_match(&root, pat))).map(|exe| exe_icon_url(&exe)),
     }
 }
 
@@ -628,13 +632,14 @@ fn apply_steam_mode(st: &Core, g: &Game, root: &Path) -> CmdResult<()> {
 fn reconcile(st: &Core, g: &Game, root: &Path) {
     let reg = st.registry.lock().unwrap().clone();
     let base = cached_base_keys(st, g);
-    // MCP servers are kept even when their files are gone: then they show up as needing a repair.
-    let mcp_keys: HashSet<String> = st.store.lock().unwrap().data.games.get(&g.id).map(|r| r.installed.keys().filter(|k| mcp_package(st, g, k)).cloned().collect()).unwrap_or_default();
+    // MCP servers and background programs are kept even when their files are gone: then they show up as
+    // needing a repair.
+    let program_keys: HashSet<String> = st.store.lock().unwrap().data.games.get(&g.id).map(|r| r.installed.keys().filter(|k| program_package(st, g, k)).cloned().collect()).unwrap_or_default();
     let mut s = st.store.lock().unwrap();
     let rec = s.game(&g.id);
 
     rec.installed.retain(|k, m| {
-        if m.files.is_empty() || mcp_keys.contains(k) {
+        if m.files.is_empty() || program_keys.contains(k) {
             return true;
         }
         m.files.iter().any(|f| {
@@ -806,7 +811,7 @@ fn state_of(st: &Core, g: &Game) -> GameState {
         })
         .collect();
     profiles.sort_by(|a, b| b.active.cmp(&a.active).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    GameState { game: view(st, g), mods, base_missing, profiles, steam_vanilla: steam_vanilla(st, g), steam_switchable, missing_deps: missing_deps(st, g), broken: mcp_broken(st, g) }
+    GameState { game: view(st, g), mods, base_missing, profiles, steam_vanilla: steam_vanilla(st, g), steam_switchable, missing_deps: missing_deps(st, g), broken: broken_programs(st, g) }
 }
 
 fn emit_progress(e: &Emitter, game: &str, key: &str, title: &str, stage: &str, fraction: f64) {
@@ -899,26 +904,33 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
             }
         };
         progress(st, &g.id, &p.key, &p.title, "install", 1.0);
-        // An MCP server for Claude: Claude may be running the old exe, so files are moved aside rather than
-        // overwritten, and only a package with a checksum is accepted.
+        // A program (MCP server for Claude, background mod): the old exe may be running, so files are moved
+        // aside rather than overwritten, and only a package with a checksum is accepted.
         let mcp = mcp_package(st, g, &p.key);
-        if mcp && p.sha256.is_none() {
+        let background = background_package(st, g, &p.key);
+        let program = mcp || background;
+        if program && p.sha256.is_none() {
             return Err(format!("{}: the catalog entry has no checksum.", p.title));
         }
 
         let old = st.store.lock().unwrap().data.games.get(&g.id).and_then(|r| r.installed.get(&p.key).cloned());
         let (root2, layout, folder, file_name) = (root.clone(), p.layout, p.folder.clone(), p.file_name.clone());
         let old_files = old.as_ref().map(|o| o.files.clone()).unwrap_or_default();
+        let was_disabled = old.as_ref().map(|o| !o.enabled).unwrap_or(false);
+        let updating = background && old.is_some() && !was_disabled;
+        if updating {
+            background_run(&root, &old_files, "/stop", &p.title).await?;
+        }
         let files = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<String>> {
             // Remove the old version's files first so renamed/deleted files don't linger.
             if !old_files.is_empty() && layout != Layout::Root {
-                if mcp {
+                if program {
                     installer::move_aside(&root2, &old_files)?;
                 } else {
                     installer::remove_files(&root2, &old_files)?;
                 }
             }
-            if mcp {
+            if program {
                 installer::move_aside(&root2, &installer::planned_files(layout, &folder, &bytes)?)?;
             }
             if layout == Layout::Modpack {
@@ -935,36 +947,40 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
 
         // Checksums are taken while the files still have their real names (before a switched-off mod
         // gets them renamed again).
-        let hashes = if mcp { installer::hash_files(&root, &files) } else { Default::default() };
-        let was_disabled = old.as_ref().map(|o| !o.enabled).unwrap_or(false);
+        let hashes = if program { installer::hash_files(&root, &files) } else { Default::default() };
         if was_disabled {
             installer::set_enabled(&root, &files, false).map_err(err)?;
         }
         let auto = if explicit.contains(&p.key) { false } else { old.as_ref().map(|o| o.auto).unwrap_or(true) };
-        let mut s = st.store.lock().unwrap();
-        s.game(&g.id).installed.insert(
-            p.key.clone(),
-            Installed {
-                key: p.key.clone(),
-                title: p.title.clone(),
-                author: p.author.clone(),
-                version: p.version.clone(),
-                layout: p.layout.as_str().into(),
-                enabled: !was_disabled,
-                adopted: false,
-                icon: p.icon.clone(),
-                files,
-                dependencies: p.deps.clone(),
-                auto,
-                hashes,
-            },
-        );
-        s.save();
-        drop(s);
+        {
+            let mut s = st.store.lock().unwrap();
+            s.game(&g.id).installed.insert(
+                p.key.clone(),
+                Installed {
+                    key: p.key.clone(),
+                    title: p.title.clone(),
+                    author: p.author.clone(),
+                    version: p.version.clone(),
+                    layout: p.layout.as_str().into(),
+                    enabled: !was_disabled,
+                    adopted: false,
+                    icon: p.icon.clone(),
+                    files,
+                    dependencies: p.deps.clone(),
+                    auto,
+                    hashes,
+                },
+            );
+            s.save();
+        }
         st.latest.lock().unwrap().insert(format!("{}|{}", g.id, p.key), p.version.clone());
         // The exe is in place: now Claude's entry can point at it.
         if mcp && !was_disabled {
             mcp_point(st, g, &root, &p.key)?;
+        }
+        if background && !was_disabled {
+            // An update keeps the choices made in the mod itself (like not starting with Windows).
+            background_run(&root, &installed_files(st, g, &p.key), if updating { "/start" } else { "/enable" }, &p.title).await?;
         }
         progress(st, &g.id, &p.key, &p.title, "done", 1.0);
     }
@@ -981,13 +997,16 @@ async fn install_many(st: &Core, g: &Game, keys: Vec<String>, force: bool, expli
 }
 
 /// Removes a mod, then any dependencies that nothing needs any more. Caller holds `st.busy`.
-fn uninstall_inner(st: &Core, g: &Game, root: &Path, key: &str) -> CmdResult<()> {
+async fn uninstall_inner(st: &Core, g: &Game, root: &Path, key: &str) -> CmdResult<()> {
     let base: HashSet<String> = cached_base_keys(st, g).into_iter().collect();
     let mut queue = vec![key.to_string()];
     while let Some(k) = queue.pop() {
         let rec = st.store.lock().unwrap().data.games.get(&g.id).and_then(|r| r.installed.get(&k).cloned());
         if let Some(m) = rec {
-            if mcp_package(st, g, &k) {
+            if program_package(st, g, &k) {
+                if m.enabled && background_package(st, g, &k) {
+                    background_run(root, &m.files, "/disable", &m.title).await?;
+                }
                 mcp_restore(st, g, root, &k)?;
                 installer::move_aside(root, &m.files).map_err(err)?;
             } else {
@@ -1011,28 +1030,68 @@ fn uninstall_inner(st: &Core, g: &Game, root: &Path, key: &str) -> CmdResult<()>
     Ok(())
 }
 
-fn set_enabled_inner(st: &Core, g: &Game, root: &Path, key: &str, enabled: bool) -> CmdResult<()> {
+async fn set_enabled_inner(st: &Core, g: &Game, root: &Path, key: &str, enabled: bool) -> CmdResult<()> {
     let mcp = mcp_package(st, g, key);
     // Claude goes back to its own entry before the exe is switched off, and only after it's back on again.
     if mcp && !enabled {
         mcp_restore(st, g, root, key)?;
     }
     let files = installed_files(st, g, key);
-    installer::set_enabled(root, &files, enabled).map_err(err)?;
-    let mut s = st.store.lock().unwrap();
-    if let Some(m) = s.game(&g.id).installed.get_mut(key) {
-        m.enabled = enabled;
+    let background = background_package(st, g, key);
+    let title = st.store.lock().unwrap().data.games.get(&g.id).and_then(|r| r.installed.get(key)).map(|m| m.title.clone()).unwrap_or_default();
+    if background && !enabled {
+        background_run(root, &files, "/disable", &title).await?;
     }
-    s.save();
-    drop(s);
+    installer::set_enabled(root, &files, enabled).map_err(err)?;
+    {
+        let mut s = st.store.lock().unwrap();
+        if let Some(m) = s.game(&g.id).installed.get_mut(key) {
+            m.enabled = enabled;
+        }
+        s.save();
+    }
     if mcp && enabled {
         mcp_point(st, g, root, key)?;
+    }
+    if background && enabled {
+        background_run(root, &files, "/enable", &title).await?;
     }
     Ok(())
 }
 
 fn installed_files(st: &Core, g: &Game, key: &str) -> Vec<String> {
     st.store.lock().unwrap().data.games.get(&g.id).and_then(|r| r.installed.get(key)).map(|m| m.files.clone()).unwrap_or_default()
+}
+
+/// Packages that are programs ModNest sets up, not just files.
+fn program_package(st: &Core, g: &Game, key: &str) -> bool {
+    mcp_package(st, g, key) || background_package(st, g, key)
+}
+
+// ---------- background programs (GIF Snip for the Snipping Tool) ----------
+
+fn background_package(st: &Core, g: &Game, key: &str) -> bool {
+    g.runs_background_mods() && key.strip_prefix("own:").and_then(|id| st.registry.lock().unwrap().package(id).map(|p| p.background)).unwrap_or(false)
+}
+
+/// Asks the package's program to switch itself on or off and waits for it. Closing can take a while: the
+/// program asks what to do with unsaved work first. With its .exe gone there's nothing to switch off.
+async fn background_run(root: &Path, files: &[String], what: &'static str, title: &str) -> CmdResult<()> {
+    let off = matches!(what, "/stop" | "/disable");
+    let exe = match mcp_exe(root, files).filter(|e| e.is_file()) {
+        Some(e) => e,
+        None if off => return Ok(()),
+        None => return Err(format!("{title} has no program to start.")),
+    };
+    let done = tokio::task::spawn_blocking(move || std::process::Command::new(&exe).arg(what).current_dir(exe.parent().unwrap_or(Path::new("."))).status())
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("Couldn't start {title}: {e}"))?;
+    match (done.success(), off) {
+        (true, _) => Ok(()),
+        (false, true) => Err(format!("{title} is still open. Close its windows and try again.")),
+        (false, false) => Err(format!("{title} couldn't be switched on.")),
+    }
 }
 
 // ---------- Claude Code MCP servers (studio-mcp-plus for Roblox Studio) ----------
@@ -1087,17 +1146,20 @@ fn mcp_restore(st: &Core, g: &Game, root: &Path, key: &str) -> CmdResult<()> {
     claude_config::write_server(&path, name, &original).map_err(|e| format!("Couldn't update Claude Code's settings: {e}"))
 }
 
-/// Switched-on MCP packages that need a repair: a file is missing or changed, or Claude's entry no longer
-/// points at the exe.
-fn mcp_broken(st: &Core, g: &Game) -> Vec<String> {
-    let Some((name, _)) = g.mcp_entry() else { return vec![] };
+/// Switched-on programs that need a repair: a file is missing or changed, or (MCP servers) Claude's entry no
+/// longer points at the exe.
+fn broken_programs(st: &Core, g: &Game) -> Vec<String> {
+    if g.mcp_entry().is_none() && !g.runs_background_mods() {
+        return vec![];
+    }
     let Some(root) = game_path(st, g) else { return vec![] };
     let mods: Vec<Installed> = st.store.lock().unwrap().data.games.get(&g.id).map(|r| r.installed.values().filter(|m| m.enabled).cloned().collect()).unwrap_or_default();
     mods.into_iter()
-        .filter(|m| mcp_package(st, g, &m.key))
+        .filter(|m| program_package(st, g, &m.key))
         .filter(|m| {
             let files_ok = m.hashes.is_empty() || installer::hash_files(&root, &m.files) == m.hashes;
-            let cfg_ok = mcp_exe(&root, &m.files).map(|exe| exe.is_file() && mcp_points_at(name, &exe)).unwrap_or(false);
+            let entry = g.mcp_entry().filter(|_| mcp_package(st, g, &m.key));
+            let cfg_ok = mcp_exe(&root, &m.files).map(|exe| exe.is_file() && entry.map(|(name, _)| mcp_points_at(name, &exe)).unwrap_or(true)).unwrap_or(false);
             !(files_ok && cfg_ok)
         })
         .map(|m| m.key)
@@ -1277,7 +1339,7 @@ async fn apply_inner(st: &Core, g: &Game, name: &str) -> CmdResult<Vec<String>> 
     let current: Vec<(String, bool)> = st.store.lock().unwrap().data.games.get(&g.id).map(|r| r.installed.values().map(|m| (m.key.clone(), m.auto)).collect()).unwrap_or_default();
     for (k, auto) in current {
         if !auto && !base.contains(&k) && !target.contains(&k) {
-            uninstall_inner(st, g, &root, &k)?;
+            uninstall_inner(st, g, &root, &k).await?;
         }
     }
 
@@ -1298,7 +1360,7 @@ async fn apply_inner(st: &Core, g: &Game, name: &str) -> CmdResult<Vec<String>> 
     for m in &profile.mods {
         let installed = st.store.lock().unwrap().data.games.get(&g.id).map(|r| r.installed.contains_key(&m.key)).unwrap_or(false);
         if installed {
-            set_enabled_inner(st, g, &root, &m.key, m.enabled)?;
+            set_enabled_inner(st, g, &root, &m.key, m.enabled).await?;
         }
     }
     // Anything an installed mod needs but that's missing (e.g. after an interrupted change) comes back too.
@@ -1595,7 +1657,7 @@ pub async fn uninstall(st: &Core, game_id: String, key: String) -> CmdResult<Gam
     }
     let root = require_path(&st, &g)?;
     let _guard = st.busy.lock().await;
-    uninstall_inner(&st, &g, &root, &key)?;
+    uninstall_inner(&st, &g, &root, &key).await?;
     profile_forget(&st, &g, &key);
     sync_active(&st, &g);
     Ok(state_of(&st, &g))
@@ -1609,7 +1671,7 @@ pub async fn set_enabled(st: &Core, game_id: String, key: String, enabled: bool)
     }
     let root = require_path(&st, &g)?;
     let _guard = st.busy.lock().await;
-    set_enabled_inner(&st, &g, &root, &key, enabled)?;
+    set_enabled_inner(&st, &g, &root, &key, enabled).await?;
     sync_active(&st, &g);
     Ok(state_of(&st, &g))
 }
@@ -1721,7 +1783,8 @@ pub fn launch(st: &Core, game_id: String, vanilla: bool) -> CmdResult<()> {
         apply_steam_mode(&st, &g, &root)?;
     }
     if let (Some(pattern), Some(root)) = (g.own.as_ref().and_then(|o| o.launch.clone()), game_path(&st, &g)) {
-        let exe = newest_match(&root, &pattern).ok_or_else(|| format!("Couldn't find {} to start it.", g.name))?;
+        let exe = if pattern.starts_with('%') { Some(expand_env(&pattern)).filter(|p| p.symlink_metadata().is_ok()) } else { newest_match(&root, &pattern) };
+        let exe = exe.ok_or_else(|| format!("Couldn't find {} to start it.", g.name))?;
         std::process::Command::new(&exe).current_dir(exe.parent().unwrap_or(&root)).spawn().map_err(err)?;
         return Ok(());
     }
@@ -1742,6 +1805,29 @@ pub fn launch(st: &Core, game_id: String, vanilla: bool) -> CmdResult<()> {
     // No steam.exe found: the steam:// link carries the same options (Steam may ask to confirm them).
     let extra = args[2..].join(" ");
     open::that_detached(format!("steam://run/{id}//{}/", extra.replace(' ', "%20"))).map_err(err)
+}
+
+/// A file inside an installed Microsoft Store app, from "<package family>/<path>". Windows keeps these apps in
+/// a versioned folder that can't be listed, but notes where it is in the registry.
+#[cfg(windows)]
+fn store_app_file(spec: &str) -> Option<PathBuf> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let (family, rel) = spec.split_once('/')?;
+    let (name, publisher) = family.rsplit_once('_')?;
+    let packages = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages")
+        .ok()?;
+    // Full names look like <name>_<version>_<cpu>_<resource>_<publisher>; the app itself has no resource part.
+    let found = packages.enum_keys().flatten().filter(|k| k.starts_with(&format!("{name}_")) && k.ends_with(&format!("__{publisher}")));
+    found
+        .filter_map(|k| packages.open_subkey(k).ok()?.get_value::<String, _>("PackageRootFolder").ok())
+        .filter_map(|dir| installer::safe_join(Path::new(&dir), rel).ok())
+        .filter(|p| p.is_file())
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+}
+#[cfg(not(windows))]
+fn store_app_file(_: &str) -> Option<PathBuf> {
+    None
 }
 
 /// `dir/*/file` under `root`: the match in the most recently changed folder (one `*` at most).
@@ -2013,7 +2099,7 @@ pub async fn repair_dependencies(st: &Core, game_id: String) -> CmdResult<GameSt
         install_many(&st, &g, missing, false, &HashSet::new()).await?;
     }
     // Changed or missing files come back from the (checked) download cache; Claude's entry is set again.
-    let broken = mcp_broken(&st, &g);
+    let broken = broken_programs(&st, &g);
     if !broken.is_empty() {
         let keep: HashSet<String> = broken.iter().cloned().collect();
         install_many(&st, &g, broken, true, &keep).await?;
@@ -2269,6 +2355,24 @@ mod tests {
         let reg = Registry::bundled();
         let p = reg.package("studio-mcp-plus").unwrap();
         assert!(p.claude_mcp && p.sha256.is_some() && p.games == vec!["roblox-studio".to_string()]);
+    }
+
+    #[test]
+    fn only_the_snipping_tool_runs_background_mods() {
+        let sn = catalog_game("snipping-tool");
+        assert!(sn.runs_background_mods() && sn.mcp_entry().is_none() && !sn.bepinex());
+        assert_eq!(mod_layout(&sn), Layout::Folder);
+        assert!(!catalog_game("roblox-studio").runs_background_mods());
+        assert!(!catalog_game("chained-beasts").runs_background_mods());
+        // every background package is for the Snipping Tool only and has a checksum
+        for p in Registry::bundled().packages.iter().filter(|p| p.background) {
+            assert!(p.sha256.is_some() && p.games == vec!["snipping-tool".to_string()], "{}", p.id);
+        }
+        // switching off a program whose .exe is already gone is fine; switching it on isn't
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let none = ["ModNest/gone/Gone.exe".to_string()];
+        assert!(rt.block_on(background_run(Path::new("C:/R"), &none, "/disable", "Gone")).is_ok());
+        assert!(rt.block_on(background_run(Path::new("C:/R"), &none, "/enable", "Gone")).is_err());
     }
 
     #[test]
