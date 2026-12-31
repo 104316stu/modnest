@@ -73,6 +73,12 @@ Which apps may have those is decided in `core/src/lib.rs` (`runs_background_mods
 GIF Snip (the Snipping Tool's GIF button) is one. Its source is in `tools/gif-snip`; `tools\gif-snip\build.cmd` builds it to
 `dist\gif-snip`, and `publish-mod.ps1 -Id gif-snip -Version X.Y.Z -Source dist\gif-snip` publishes it.
 
+### studio-mcp-plus
+
+`tools/studio-mcp-plus` is the front layer of the Roblox Studio MCP: it un-minimizes Studio in the background before screenshots, because a
+minimized Studio doesn't draw the 3D world. The server behind it is the program from the 0.3.2 release. `tools\studio-mcp-plus\build.ps1` builds the
+package to `dist\studio-mcp-plus`, and `publish-mod.ps1 -Id studio-mcp-plus -Version X.Y.Z -Source dist\studio-mcp-plus` publishes it.
+
 ## Releasing a new version of the app
 
 From 0.3.0 the installer contains the native app (`native/`, no WebView). It's built and signed on your PC:
@@ -128,4 +134,5 @@ scripts/publish-mod.ps1        publish a mod version
 scripts/package-native.ps1     build the signed installer with the native app
 tools/fxc-shim/                stand-in for fxc.exe so GPUI builds on the GNU toolchain
 tools/gif-snip/                GIF Snip, the Snipping Tool mod (C++)
+tools/studio-mcp-plus/         front layer of the Roblox Studio MCP
 ```

@@ -1,0 +1,16 @@
+[package]
+name = "studio-mcp-plus"
+version = "0.3.3"
+edition = "2021"
+description = "Front layer for studio-mcp-plus: keeps Studio drawing while screenshots are taken"
+
+[dependencies]
+serde_json = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+strip = true
+opt-level = "s"
+
+# not part of the ModNest workspace
+[workspace]
