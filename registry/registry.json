@@ -1,6 +1,6 @@
 {
     "schema":  1,
-    "updated":  "2026-12-25",
+    "updated":  "2026-12-31",
     "games":  [
                   {
                       "id":  "chained-beasts",
@@ -274,7 +274,7 @@
                          "name":  "studio-mcp-plus",
                          "author":  "104316stu",
                          "description":  "Roblox Studio\u0027s MCP for Claude, plus 17 tools: full logs, script checks, playtest reports, UI audits, batch edits, performance snapshots, and screenshots that aren\u0027t blank. ModNest points Claude\u0027s Roblox_Studio server at it and puts the original back when you remove it.",
-                         "version":  "0.3.2",
+                         "version":  "0.3.3",
                          "category":  "Tool",
                          "installType":  "folder",
                          "installFolder":  "ModNest/studio-mcp-plus",
@@ -282,11 +282,11 @@
                          "dependencies":  [
 
                                           ],
-                         "download":  "https://github.com/104316stu/modnest/releases/download/studio-mcp-plus-0.3.2/studio-mcp-plus-0.3.2.zip",
+                         "download":  "https://github.com/104316stu/modnest/releases/download/studio-mcp-plus-0.3.3/studio-mcp-plus-0.3.3.zip",
                          "detect":  [
 
                                     ],
-                         "sha256":  "4f111feb1b8e0e38a3ffacb6e4f86557958964448f16e51bdbbe2d4297c942b1"
+                         "sha256":  "69fd8cb277a00d86ce0708fcd502b82dbf28931aaaa1f5eb8c71ec9e4aefacbf"
                      },
                      {
                          "id":  "gif-snip",
