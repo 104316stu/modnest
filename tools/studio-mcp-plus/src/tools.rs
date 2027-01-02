@@ -69,12 +69,12 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             "restart_servers",
-            "Restarts the live game's servers. This DISCONNECTS LIVE PLAYERS. By default only servers running old versions of all places are restarted. Needs the Open Cloud permission universe:write.",
+            "Restarts the live game's servers. This DISCONNECTS LIVE PLAYERS. By default Roblox restarts only servers running older versions; close_all_versions restarts up-to-date ones too. Needs the Open Cloud permission universe:write.",
             json!({"studio_id":studio(),"universe_id":universe(),
                 "place_ids":{"type":"array","items":{"type":"integer"},"description":"Only these places. Leave out for all."},
                 "close_all_versions":boolean("Also restart servers already on the latest version."),
                 "bleed_off_servers":boolean("Let servers run for a while before closing them."),
-                "bleed_off_minutes":int("How long, 1 to 60.")}),
+                "bleed_off_minutes":int("With bleed_off_servers: how long, 1 to 60.")}),
             &["studio_id", "universe_id"],
             false,
             true,
@@ -207,7 +207,7 @@ fn status(reply: &str) -> Option<u16> {
 
 /// A missing permission: Roblox's 403, or the core refusing to make a token for the scope.
 fn denied(status: Option<u16>, reply: &str) -> bool {
-    let blocked = reply.contains("WAF Blocked") || reply.contains("9009");
+    let blocked = reply.contains("WAF Blocked") || reply.replace(' ', "").contains("\"code\":9009");
     (status == Some(403) && !blocked) || reply.contains("Scope not authorized") || reply.contains("has not been granted")
 }
 
@@ -615,6 +615,9 @@ mod tests {
         assert!(message.contains("asking again won't help") && message.ends_with(ask));
         let waf = "POST https://apis.roblox.com/x -> 403 Forbidden\n\n{\"code\":9009,\"message\":\"WAF Blocked Request\"}";
         assert!(!read_reply(waf, true, PLACE_WRITE).unwrap_err().message.contains("Ask for it"));
+        // an id with those digits is not the block code
+        let id = "PATCH https://apis.roblox.com/universes/9009 -> 403 Forbidden\n\n{}";
+        assert!(read_reply(id, true, PLACE_WRITE).unwrap_err().message.ends_with(ask));
         let conflict = read_reply("PATCH https://apis.roblox.com/x -> 409 Conflict\n\n{}", false, PLACE_WRITE).unwrap_err();
         assert_eq!(conflict.status, Some(409));
         assert!(!conflict.message.contains("Ask for it"));
