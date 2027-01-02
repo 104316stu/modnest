@@ -7,12 +7,14 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
-pub const NAMES: [&str; 7] = ["create_place", "update_place", "experience_info", "restart_servers", "start_studio", "studio_windows", "studio_screenshot"];
+pub const NAMES: [&str; 7] = ["update_place", "experience_info", "restart_servers", "publish_place", "start_studio", "studio_windows", "studio_screenshot"];
 
 const PLACE_WRITE: &str = "universe.place:write";
 const PLACE_READ: &str = "universe.place:read";
 const UNIVERSE_READ: &str = "universe:read";
 const UNIVERSE_WRITE: &str = "universe:write";
+const ASSET_WRITE: &str = "asset:write";
+const PUBLISH_TIMEOUT: u64 = 300; // seconds Studio may spend uploading a place
 const DETAILED_PLACES: usize = 20;
 const STUDIO_WAIT: Duration = Duration::from_secs(90);
 
@@ -42,18 +44,8 @@ pub fn definitions() -> Vec<Value> {
     };
     vec![
         tool(
-            "create_place",
-            "Adds a new place to the live experience on Roblox, as a copy of a template place (pass the experience's own place to copy the game). Publishes nothing and doesn't change the start place. The new place stays in the experience. Each successful call adds another one, so never repeat it without checking experience_info. Optionally names it. Needs the Open Cloud permission universe.place:write.",
-            json!({"studio_id":studio(),"universe_id":universe(),"template_place_id":int("Place to copy."),
-                "copy":{"type":"string","enum":["saved","published"],"description":"saved (default): latest saved content. published: latest published version."},
-                "name":name(),"description":description(),"server_size":size()}),
-            &["studio_id", "universe_id", "template_place_id"],
-            false,
-            false,
-        ),
-        tool(
             "update_place",
-            "Changes a place's name, description and/or server size on the live experience, at once and without publishing. Roblox refuses while that place is open in Team Create. Needs the Open Cloud permission universe.place:write.",
+            "Changes a place's name, description and/or server size on the live experience, at once and without publishing. Roblox may refuse (409) while that place is open in Team Create. Needs the Open Cloud permission universe.place:write.",
             json!({"studio_id":studio(),"universe_id":universe(),"place_id":int("Place to change."),"name":name(),"description":description(),"server_size":size()}),
             &["studio_id", "universe_id", "place_id"],
             false,
@@ -76,6 +68,14 @@ pub fn definitions() -> Vec<Value> {
                 "bleed_off_servers":boolean("Let servers run for a while before closing them."),
                 "bleed_off_minutes":int("With bleed_off_servers: how long, 1 to 60.")}),
             &["studio_id", "universe_id"],
+            false,
+            true,
+        ),
+        tool(
+            "publish_place",
+            "Publishes the place open in Studio: players get it from then on. With to_place_id it writes the open place's current content over another place of the same experience, replacing what was there (older versions stay in that place's version history). save_only saves without publishing. Needs the Studio permission asset:write. Ask the owner before publishing unless they already told you to.",
+            json!({"studio_id":studio(),"to_place_id":int("Another place of the open experience to write over."),"save_only":boolean("Save without publishing (default false).")}),
+            &["studio_id"],
             false,
             true,
         ),
@@ -109,7 +109,6 @@ pub fn definitions() -> Vec<Value> {
 pub fn call(front: &Front, name: &str, args: &Value) -> Done {
     let args = known_arguments(name, args)?;
     match name {
-        "create_place" => create_place(front, &args),
         "update_place" => update_place(front, &args),
         "experience_info" => experience_info(front, &args),
         "restart_servers" => {
@@ -117,6 +116,7 @@ pub fn call(front: &Front, name: &str, args: &Value) -> Done {
             cloud(front, studio, &request)?;
             text("Roblox accepted the restart. Players on the affected servers get disconnected.")
         }
+        "publish_place" => publish_place(front, &args),
         "start_studio" => start_studio(front, &args),
         "studio_windows" => studio_windows(),
         "studio_screenshot" => studio_screenshot(front, &args),
@@ -211,6 +211,11 @@ fn denied(status: Option<u16>, reply: &str) -> bool {
     (status == Some(403) && !blocked) || reply.contains("Scope not authorized") || reply.contains("has not been granted")
 }
 
+/// The end of every "you lack a permission" error.
+fn ask_for(scope: &str) -> String {
+    format!("\nAsk for it with request_permission_change (permission \"open-cloud:{scope}\"): the owner gets an Allow/Deny box.")
+}
+
 /// The JSON of a successful reply (null if it has none).
 fn read_reply(reply: &str, failed: bool, scope: &str) -> Result<Value, Refused> {
     let code = status(reply);
@@ -223,9 +228,7 @@ fn read_reply(reply: &str, failed: bool, scope: &str) -> Result<Value, Refused> 
         if reply.contains("Resources not authorized") {
             message.push_str("\nIf get_permissions already shows it as allowed, Roblox is refusing this experience to the token, and asking again won't help.");
         }
-        message.push_str(&format!(
-            "\nAsk for it with request_permission_change (permission \"open-cloud:{scope}\"): the owner gets an Allow/Deny box."
-        ));
+        message.push_str(&ask_for(scope));
     }
     Err(Refused { status: code, message })
 }
@@ -265,7 +268,7 @@ fn patch_place(front: &Front, studio: &str, universe: u64, place: u64, mask: &st
     match cloud_raw(front, studio, &request) {
         Ok(_) => Ok(()),
         Err(e) if e.status == Some(409) => Err(format!(
-            "Roblox won't change place {place} while it is open in a Team Create session (409). Close it in every Studio, then try again."
+            "Roblox refused to change place {place} (409). It can do that while the place is open in a Team Create session: close it in every Studio, then try again."
         )),
         Err(e) => Err(e.message),
     }
@@ -276,46 +279,6 @@ fn update_place(front: &Front, a: &Args) -> Done {
     let (mask, body) = update_mask(a)?.ok_or("Give at least one of name, description, server_size.")?;
     patch_place(front, studio, universe, place, &mask, body)?;
     text(format!("Updated {mask} of place {place}."))
-}
-
-fn create_request(a: &Args) -> Result<Request, String> {
-    let universe = need_number(a, "universe_id")?;
-    let template = need_number(a, "template_place_id")?;
-    let saved = match opt_string(a, "copy")?.unwrap_or("saved") {
-        "saved" => true,
-        "published" => false,
-        _ => return Err("copy must be \"saved\" or \"published\".".into()),
-    };
-    Ok(Request {
-        method: "POST",
-        endpoint: format!("/universes/v1/user/universes/{universe}/places"),
-        body: Some(json!({"templatePlaceId":template,"anyLatestVersion":saved})),
-        scope: PLACE_WRITE,
-        declare: true,
-    })
-}
-
-fn create_place(front: &Front, a: &Args) -> Done {
-    // check everything first: once the place exists, a bad argument can't take it back
-    let (studio, request, rename) = (studio_id(a)?, create_request(a)?, update_mask(a)?);
-    let universe = need_number(a, "universe_id")?;
-    let reply = cloud(front, studio, &request)?;
-    let place = reply.get("placeId").and_then(number).ok_or(format!(
-        "Roblox accepted the request but sent no placeId ({reply}). Check experience_info before trying again."
-    ))?;
-    let version = if opt_string(a, "copy")? == Some("published") { "published" } else { "saved" };
-    let mut out = format!(
-        "Created place {place} in experience {universe}: a copy of the latest {version} version of place {}. Nothing was published and the start place is unchanged.",
-        need_number(a, "template_place_id")?
-    );
-    if let Some((mask, body)) = rename {
-        // an error here must not look like "no place was created"
-        match patch_place(front, studio, universe, place, &mask, body) {
-            Ok(()) => out.push_str(&format!("\nSet its {mask}.")),
-            Err(e) => out.push_str(&format!("\nThe place exists, but setting its {mask} failed (use update_place, don't create again): {e}")),
-        }
-    }
-    text(out)
 }
 
 const PLACES_LUAU: &str = r#"
@@ -393,6 +356,133 @@ fn experience_info(front: &Front, a: &Args) -> Done {
         out.push_str(&p);
     }
     text(out)
+}
+
+// ---- publishing ----
+
+/// (to_place_id, save_only). Only a whole number and a boolean ever reach the Luau.
+fn publish_arguments(a: &Args) -> Result<(Option<u64>, bool), String> {
+    const LARGEST: u64 = 1 << 53; // Luau numbers are exact up to here
+    let to = a
+        .get("to_place_id")
+        .map(|v| v.as_u64().filter(|n| (1..=LARGEST).contains(n)).ok_or("to_place_id must be a positive whole number."))
+        .transpose()?;
+    Ok((to, opt_bool(a, "save_only")?.unwrap_or(false)))
+}
+
+/// Refuses a target outside the open experience before anything is uploaded.
+fn publish_luau(to: Option<u64>, save_only: bool) -> String {
+    let to = to.unwrap_or(0);
+    format!("local TO, SAVE_ONLY = {to}, {save_only}\n{PUBLISH_LUAU}")
+}
+
+const PUBLISH_LUAU: &str = r#"
+local Assets = game:GetService("AssetService")
+local Http = game:GetService("HttpService")
+if game.GameId == 0 then
+    return Http:JSONEncode({ unpublished = true })
+end
+local places, names = {}, {}
+local pages = Assets:GetGamePlacesAsync()
+while true do
+    for _, p in pages:GetCurrentPage() do
+        table.insert(places, { id = p.PlaceId, name = p.Name })
+        names[p.PlaceId] = p.Name
+    end
+    if pages.IsFinished then break end
+    pages:AdvanceToNextPageAsync()
+end
+local here = game.PlaceId
+local target = if TO == here then 0 else TO
+local result = { openId = here, openName = names[here] or game.Name, places = places }
+if target ~= 0 then
+    result.targetId = target
+    result.targetName = names[target]
+    if names[target] == nil then
+        result.refused = true
+        return Http:JSONEncode(result)
+    end
+end
+local options = { SaveWithoutPublish = SAVE_ONLY }
+if target ~= 0 then
+    options.PlaceId = target
+end
+local started = DateTime.now().UnixTimestampMillis
+local ok, problem = pcall(function()
+    Assets:SavePlaceAsync(options)
+end)
+result.ok = ok
+result.error = if ok then nil else tostring(problem)
+result.seconds = (DateTime.now().UnixTimestampMillis - started) / 1000
+return Http:JSONEncode(result)
+"#;
+
+/// Turns what the Luau returned into the tool's answer.
+fn publish_report(raw: &str, save_only: bool) -> Result<String, String> {
+    let unreadable = || format!("Studio's answer can't be read, so check the place before trying again: {raw}");
+    let v: Value = serde_json::from_str(raw.trim()).map_err(|_| unreadable())?;
+    if v["unpublished"] == true {
+        return Err("The open place isn't published to Roblox yet. Publish it once from Studio's File menu.".into());
+    }
+    let open = v["openName"].as_str().ok_or_else(unreadable)?;
+    let open_id = v["openId"].as_u64().ok_or_else(unreadable)?;
+    let target = v["targetId"].as_u64();
+    if v["refused"] == true {
+        let allowed: Vec<String> = v["places"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| format!("\"{}\" ({})", p["name"].as_str().unwrap_or("?"), p["id"]))
+            .collect();
+        return Err(format!(
+            "{} is not a place of this experience, so nothing was written. Its places: {}.",
+            target.ok_or_else(unreadable)?,
+            allowed.join(", ")
+        ));
+    }
+    let ok = v["ok"].as_bool().ok_or_else(unreadable)?;
+    let seconds = v["seconds"].as_f64().unwrap_or_default();
+    if !ok {
+        let problem = v["error"].as_str().unwrap_or("no reason given");
+        let mut message = format!("SavePlaceAsync failed after {seconds:.1} s: {problem}");
+        if publish_denied(problem) {
+            message.push_str(&ask_for(ASSET_WRITE));
+        }
+        return Err(message);
+    }
+    Ok(match (target, save_only) {
+        (None, false) => format!("Published \"{open}\" ({open_id}) in {seconds:.1} s: players get this version from now on."),
+        (None, true) => format!("Saved without publishing \"{open}\" ({open_id}) in {seconds:.1} s: players still get the last published version."),
+        (Some(id), publish_not) => {
+            let name = v["targetName"].as_str().ok_or_else(unreadable)?;
+            let after = if publish_not {
+                "saved it without publishing: players there still get its last published version"
+            } else {
+                "published it: players there get this version from now on"
+            };
+            format!("Wrote the content of \"{open}\" over \"{name}\" ({id}) and {after} ({seconds:.1} s). Its older versions stay in its version history.")
+        }
+    })
+}
+
+fn publish_denied(problem: &str) -> bool {
+    denied(None, problem) || problem.contains("StatusCode: 403")
+}
+
+fn publish_place(front: &Front, a: &Args) -> Done {
+    let studio = studio_id(a)?;
+    let (to, save_only) = publish_arguments(a)?;
+    let call = json!({"studio_id":studio,"datamodel_type":"Edit","code":publish_luau(to, save_only),"timeout":PUBLISH_TIMEOUT});
+    // longer than the code's own limit, so Studio's answer arrives first
+    let raw = front
+        .call_core_for("execute_luau", call, Duration::from_secs(PUBLISH_TIMEOUT + 30))
+        .map_err(|mut e| {
+            if publish_denied(&e) {
+                e.push_str(&ask_for(ASSET_WRITE));
+            }
+            e
+        })?;
+    text(publish_report(&raw, save_only)?)
 }
 
 fn restart_request(a: &Args) -> Result<Request, String> {
@@ -595,10 +685,9 @@ mod tests {
         v.as_object().unwrap().clone()
     }
     #[test]
-    fn reads_place_id() {
-        let reply = "POST https://apis.roblox.com/universes/v1/user/universes/1/places -> 200 OK\n\n{\"placeId\":123456789012345}";
-        let v = read_reply(reply, false, PLACE_WRITE).unwrap();
-        assert_eq!(v.get("placeId").and_then(number), Some(123456789012345));
+    fn reads_reply_body() {
+        let reply = "GET https://apis.roblox.com/cloud/v2/universes/1 -> 200 OK\n\n{\"visibility\":\"PRIVATE\"}";
+        assert_eq!(read_reply(reply, false, UNIVERSE_READ).unwrap()["visibility"], "PRIVATE");
     }
     #[test]
     fn says_how_to_get_a_permission() {
@@ -633,13 +722,39 @@ mod tests {
         assert!(update_mask(&args(json!({"server_size":0}))).is_err());
     }
     #[test]
-    fn builds_create_request() {
-        let r = create_request(&args(json!({"universe_id":5,"template_place_id":9}))).unwrap();
-        assert_eq!((r.method, r.endpoint.as_str(), r.scope), ("POST", "/universes/v1/user/universes/5/places", PLACE_WRITE));
-        assert_eq!(r.body, Some(json!({"templatePlaceId":9,"anyLatestVersion":true})));
-        let r = create_request(&args(json!({"universe_id":5,"template_place_id":9,"copy":"published"}))).unwrap();
-        assert_eq!(r.body, Some(json!({"templatePlaceId":9,"anyLatestVersion":false})));
-        assert!(create_request(&args(json!({"universe_id":5,"template_place_id":9,"copy":"live"}))).is_err());
+    fn luau_takes_only_a_number_and_a_boolean() {
+        let head = |to, save| publish_luau(to, save).lines().next().unwrap().to_string();
+        assert_eq!(head(None, false), "local TO, SAVE_ONLY = 0, false");
+        assert_eq!(head(Some(87463784956277), true), "local TO, SAVE_ONLY = 87463784956277, true");
+        assert!(publish_luau(Some(1), true).ends_with(PUBLISH_LUAU));
+        assert_eq!(publish_arguments(&args(json!({"to_place_id":5,"save_only":true}))), Ok((Some(5), true)));
+        assert_eq!(publish_arguments(&args(json!({}))), Ok((None, false)));
+        for bad in [json!("5"), json!("1) error()"), json!(1.5), json!(-1), json!(0), json!(true), json!([1]), json!(1u64 << 60)] {
+            assert!(publish_arguments(&args(json!({"to_place_id":bad}))).is_err());
+        }
+        assert!(publish_arguments(&args(json!({"save_only":"true"}))).is_err());
+    }
+    #[test]
+    fn reports_publishing() {
+        let reply = |extra: Value| {
+            let mut v = json!({"openId":1,"openName":"A","places":[{"id":1,"name":"A"},{"id":2,"name":"B"}],"ok":true,"seconds":17.23});
+            v.as_object_mut().unwrap().extend(args(extra));
+            v.to_string()
+        };
+        assert_eq!(publish_report(&reply(json!({})), false).unwrap(), "Published \"A\" (1) in 17.2 s: players get this version from now on.");
+        assert!(publish_report(&reply(json!({})), true).unwrap().starts_with("Saved without publishing \"A\" (1)"));
+        let over = reply(json!({"targetId":2,"targetName":"B"}));
+        assert!(publish_report(&over, false).unwrap().starts_with("Wrote the content of \"A\" over \"B\" (2) and published it"));
+        assert!(publish_report(&over, true).unwrap().contains("saved it without publishing"));
+        let refused = publish_report(&reply(json!({"targetId":9,"refused":true})), true).unwrap_err();
+        assert_eq!(refused, "9 is not a place of this experience, so nothing was written. Its places: \"A\" (1), \"B\" (2).");
+        let failed = publish_report(&reply(json!({"ok":false,"error":"HTTP StatusCode: 404, Message: AssetId 1 is not found"})), false).unwrap_err();
+        assert!(failed.starts_with("SavePlaceAsync failed after 17.2 s") && !failed.contains("Ask for it"));
+        for denial in ["HTTP StatusCode: 403, Message: {}", "Scope 'asset:write' has not been granted."] {
+            let e = publish_report(&reply(json!({"ok":false,"error":denial})), false).unwrap_err();
+            assert!(e.ends_with(&ask_for(ASSET_WRITE)));
+        }
+        assert!(publish_report("nil", false).is_err());
     }
     #[test]
     fn builds_restart_request() {

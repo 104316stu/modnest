@@ -14,7 +14,7 @@ pub const WARM_UP: Duration = Duration::from_millis(1500); // time Studio needs 
 const IDLE: Duration = Duration::from_secs(20); // no shots for this long: minimize again
 const WRONG: &str = "): off-screen (hidden by another session)";
 const OWN_ID: &str = "smp-front-"; // ids of the calls we make to the core ourselves
-pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Minimized windows put back for screenshots.
 #[derive(Default)]
@@ -77,12 +77,17 @@ impl Front {
 
     /// Calls one of the core's tools. Ok is its result text, Err its error text or why there is none.
     pub fn call_core(&self, name: &str, arguments: Value) -> Result<String, String> {
+        self.call_core_for(name, arguments, CALL_TIMEOUT)
+    }
+
+    /// `call_core` for something that may take longer than usual.
+    pub fn call_core_for(&self, name: &str, arguments: Value, timeout: Duration) -> Result<String, String> {
         let id = format!("{OWN_ID}{}", self.next_id.fetch_add(1, SeqCst));
         let (tx, rx) = mpsc::channel();
         self.waiting.lock().unwrap().insert(id.clone(), tx);
         let msg = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}});
         let reply = match self.to_core(msg.to_string().as_bytes()) {
-            Ok(()) => rx.recv_timeout(CALL_TIMEOUT),
+            Ok(()) => rx.recv_timeout(timeout),
             Err(_) => Err(RecvTimeoutError::Disconnected),
         };
         self.waiting.lock().unwrap().remove(&id);
@@ -90,7 +95,7 @@ impl Front {
             Ok(v) => result_text(&v),
             Err(RecvTimeoutError::Timeout) => Err(format!(
                 "{name} did not answer within {} s. It may still have happened: check before trying again.",
-                CALL_TIMEOUT.as_secs()
+                timeout.as_secs()
             )),
             Err(RecvTimeoutError::Disconnected) => Err(format!("The Studio server stopped before answering {name}.")),
         }
@@ -361,8 +366,8 @@ mod tests {
     #[test]
     fn adds_tools_after_the_cores() {
         let mut m = json!({"id":2,"result":{"tools":[{"name":"b","x":1},{"name":"studio_windows"}]}});
-        let taken = add_tools(&mut m, vec![json!({"name":"studio_windows"}), json!({"name":"create_place"})]).unwrap();
-        assert_eq!(m["result"]["tools"], json!([{"name":"b","x":1},{"name":"studio_windows"},{"name":"create_place"}]));
+        let taken = add_tools(&mut m, vec![json!({"name":"studio_windows"}), json!({"name":"publish_place"})]).unwrap();
+        assert_eq!(m["result"]["tools"], json!([{"name":"b","x":1},{"name":"studio_windows"},{"name":"publish_place"}]));
         assert_eq!(taken, HashSet::from(["studio_windows".to_string()]));
         assert_eq!(add_tools(&mut json!({"id":2,"error":{}}), vec![]), None);
     }
@@ -370,10 +375,10 @@ mod tests {
     fn recognises_our_calls() {
         let call = |m: &str, n: &str| json!({"id":7,"method":m,"params":{"name":n,"arguments":{"a":1}}});
         let none = HashSet::new();
-        assert_eq!(own_call(&call("tools/call", "create_place"), &none), Some((json!(7), "create_place".into(), json!({"a":1}))));
+        assert_eq!(own_call(&call("tools/call", "publish_place"), &none), Some((json!(7), "publish_place".into(), json!({"a":1}))));
         assert_eq!(own_call(&call("tools/call", "execute_luau"), &none), None);
-        assert_eq!(own_call(&call("prompts/get", "create_place"), &none), None);
-        assert_eq!(own_call(&call("tools/call", "create_place"), &HashSet::from(["create_place".into()])), None);
+        assert_eq!(own_call(&call("prompts/get", "publish_place"), &none), None);
+        assert_eq!(own_call(&call("tools/call", "publish_place"), &HashSet::from(["publish_place".into()])), None);
         for t in tools::definitions() {
             assert!(tools::NAMES.contains(&t["name"].as_str().unwrap()));
         }

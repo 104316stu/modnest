@@ -4,7 +4,9 @@
 //!   notices that when the whole picture is blank, so any HUD hides the problem. Before every screenshot,
 //!   minimized Studio windows are put back behind all other windows (no focus), and minimized again when
 //!   shots stop.
-//! - extra tools (tools): added to `tools/list` and answered here, some by calling the core's own tools.
+//! - extra tools (tools): added to `tools/list` and answered here, some by calling the core's own tools:
+//!   update_place, experience_info, restart_servers, publish_place, start_studio, studio_windows and
+//!   studio_screenshot.
 //! - permission changes (approve): if the client can't show the core's approval form, it is shown as a
 //!   Windows Yes/No box.
 mod approve;
