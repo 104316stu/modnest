@@ -1,12 +1,14 @@
 [package]
 name = "studio-mcp-plus"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
-description = "Front layer for studio-mcp-plus: keeps Studio drawing while screenshots are taken"
+description = "Front layer for studio-mcp-plus: adds place, server and window tools, asks for permission changes in a Windows box, keeps Studio drawing for screenshots"
 
 [dependencies]
-serde_json = "1"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+base64 = "0.22"
+png = "0.18"
+serde_json = { version = "1", features = ["preserve_order"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_Xps", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 strip = true
