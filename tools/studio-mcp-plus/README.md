@@ -18,9 +18,27 @@ isn't in this repo). Messages pass through both ways; the layer adds the followi
 
 Screenshots of a minimized Studio (since 0.3.3) still show the 3D world.
 
-## Not possible from here
+## Adding a place to an experience
 
-- Adding a place to an experience: Roblox refuses Studio's access for that call (tested 2 January 2027). Add it in Creator Hub or with File > Publish As > "Add as a new place".
+No single call does it: Roblox refuses both the web call and `AssetService:CreatePlaceAsync` for Studio's
+access (tested 2 January 2027). It works by driving Studio's own Publish As window with the core's
+tools, which send clicks inside Studio and don't move the real mouse. Done this way on 2 January 2027:
+
+1. Studio must not be minimized. `user_mouse_input` with `plugin_gui_id`
+   `rplg_sabuiltin_Ribbon.rbxm_SystemMenu`: click "File" (about x 49, y 16).
+2. `list_plugin_guis` now shows a `rplg_sabuiltin_Ribbon.rbxm_Popovers/<id>` entry: that is the menu.
+   Take a picture of the menu window (`studio_windows`, then `studio_screenshot`) and read where
+   "Publish As" is. **The menu scrolls and keeps its scroll position, and "Publish" sits right above
+   "Publish As".** Move the pointer onto "Publish As" first, take another picture to see it
+   highlighted, and only then click.
+3. The window "Publish Experience" is the plugin GUI `edit_builtin_PublishPlaceAs.rbxm_PublishPlaceAs`:
+   `capture_plugin_gui` shows it. Pick the owner in the drop-down, click the experience, choose
+   "Add as a new place", press Create, wait for "Successfully published!", press Done.
+4. Studio keeps the original place open. The new place is a published copy of it with a default name:
+   find its id with `experience_info` and name it with `update_place`.
+
+The menu floats above every other window while it is open, so keep it open only for seconds and tell
+the user beforehand.
 
 ## The approval rule
 
